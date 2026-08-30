@@ -2,7 +2,7 @@
 
 **Status:** S0–S5 COMPLETE · S6 (per-node sessions) COMPLETE · S7 (external target repo) COMPLETE · S8 (docs) COMPLETE · S9 (work queue) COMPLETE · S10 (connections) COMPLETE · S11 (add a connection) COMPLETE · S12 (repositories + push/PR) COMPLETE · S13 (merge node) COMPLETE · CQ-2 definition MET (both paths proven live)
 **Date:** 2026-08-25
-**Repo:** `ai-pitlane` — now also at `github.com/freePerro/ai-pitlane` (private)
+**Repo:** `ai-pitlane` — private working copy at `github.com/freePerro/ai-pitlane-private`; the public release is `github.com/freePerro/ai-pitlane`
 **Predecessor:** CQ-1 (8/8 closed) · CQ-2 (`PROPOSED`, superseded in part here)
 **Driver:** Doug — *"the nodes where not very user friendly"* and *"they almost
 need some kind of auto attribute when the nodes connect to make it work

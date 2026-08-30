@@ -64,7 +64,7 @@ decision, not a convenience.
 ### 1. Install
 
 ```bash
-git clone <this repo> ai-pitlane
+git clone https://github.com/freePerro/ai-pitlane.git
 cd ai-pitlane
 python3 -m venv .venv
 .venv/bin/pip install -e ".[dev]"      # runtime deps + pytest, ruff, pyright
