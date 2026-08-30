@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "project": {
+    "name": "blank",
+    "display_name": "Blank \u2014 empty canvas, no repository attached",
+    "description": "A starting point with nothing wired to anything. One supervisor node, one manual trigger, and deliberately no repo_path: this project cannot touch a working tree until someone gives it one. Attach a repository by setting project.defaults.repo_path (and work_orders_dir, if it is to run work-orders); see the `testbed` project for the shape that targets a repo other than this one. Budget is capped at zero, so no paid node can dispatch until the cap is raised on purpose.",
+    "metadata": {},
+    "beacon_config": {},
+    "handoff_config": {
+      "output_mode": "both",
+      "required_handoff_mode": "hardfail"
+    },
+    "validation_config": {
+      "edge_check": "warn"
+    },
+    "defaults": {}
+  },
+  "budget": {
+    "daily_usd_cap": 0.0,
+    "mode": "hard",
+    "enforcers": [
+      {
+        "kind": "litellm",
+        "config": {
+          "daily_usd_cap": 0.0,
+          "mode": "hard"
+        }
+      },
+      {
+        "kind": "claude_counter",
+        "config": {
+          "max_dispatches_per_day": 0
+        }
+      }
+    ],
+    "extensions": {}
+  },
+  "nodes": [
+    {
+      "id": "start",
+      "role": "supervisor",
+      "kind": "deterministic_python",
+      "config": {},
+      "ui": {
+        "position": {
+          "x": 120.0,
+          "y": 120.0
+        },
+        "color": null,
+        "icon": null,
+        "group": null
+      },
+      "metadata": {}
+    }
+  ],
+  "edges": [],
+  "triggers": [
+    {
+      "event": "manual",
+      "path": "dashboard-launch",
+      "schedule": null,
+      "metadata": {}
+    }
+  ],
+  "extensions": {}
+}

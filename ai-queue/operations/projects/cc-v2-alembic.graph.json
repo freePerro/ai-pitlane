@@ -1,0 +1,197 @@
+{
+  "schema_version": 1,
+  "project": {
+    "name": "cc-v2-alembic",
+    "display_name": "CC v2 — Alembic lane (Phase A, single-3090 + static_checks)",
+    "description": "Single-lane MVP for CC v2 Phase A alembic slices. After Run 1 showed local_5060 hallucinated a generic RBAC schema instead of following the WO, dropped to 3090-only (Gemma 26B). Static_checks reviewer runs ruff + import smoke on the staged migration. NO finalizer — staged output stays in ai-queue/staged for human review + manual commit. NO contract_guard — first slice generates the schema; later slices add a pg_dump probe + fixture.",
+    "metadata": {
+      "pattern": "alembic_only protocol + 3090 specialist + static_checks gate",
+      "topology": "scan -> pick -> 3090 -> validate -> static_checks -> halt -> reports",
+      "first_smoke_slice": "cc2-s01-alembic-staff-rbac"
+    },
+    "beacon_config": {},
+    "handoff_config": {
+      "output_mode": "both",
+      "required_handoff_mode": "hardfail"
+    }
+  },
+  "budget": {
+    "daily_usd_cap": 0.0,
+    "mode": "hard",
+    "enforcers": [
+      {"kind": "litellm", "config": {"daily_usd_cap": 0.0, "mode": "hard"}},
+      {"kind": "claude_counter", "config": {"max_dispatches_per_day": 0}}
+    ],
+    "extensions": {}
+  },
+  "nodes": [
+    {
+      "id": "sup_1",
+      "role": "supervisor",
+      "kind": "deterministic_python",
+      "config": {},
+      "ui": {"position": {"x": 60.0, "y": 320.0}, "color": null, "icon": null, "group": "control"},
+      "metadata": {}
+    },
+    {
+      "id": "scan_workorders",
+      "role": "scanner",
+      "kind": "scan_target",
+      "config": {
+        "label": "CC v2 work-orders directory",
+        "scan_mode": "directory",
+        "scan_path": "~/Desktop/tgd-platform/ai-queue/work-orders/cc-v2"
+      },
+      "ui": {"position": {"x": 60.0, "y": 180.0}, "color": null, "icon": null, "group": "control"},
+      "metadata": {}
+    },
+    {
+      "id": "wo_picker",
+      "role": "primitive",
+      "kind": "work_order_picker",
+      "config": {
+        "work_orders_dir": "~/Desktop/tgd-platform/ai-queue/work-orders/cc-v2",
+        "repo_path": "~/Desktop/tgd-platform"
+      },
+      "ui": {"position": {"x": 240.0, "y": 180.0}, "color": null, "icon": null, "group": "control"},
+      "metadata": {
+        "description": "Picks the oldest pending CC v2 work-order with deps satisfied. Emits slice_id, task_md_path, repo_path."
+      }
+    },
+    {
+      "id": "prompt_3090",
+      "role": "primitive",
+      "kind": "prompt_compose",
+      "config": {
+        "protocol_id": "alembic_only",
+        "task_md_path": "${task_md_path}"
+      },
+      "ui": {"position": {"x": 480.0, "y": 180.0}, "color": null, "icon": null, "group": "implement"},
+      "metadata": {"description": "Sender: composes alembic_only-constrained system prompt for the 3090 implementer."}
+    },
+    {
+      "id": "impl_3090",
+      "role": "implementer",
+      "kind": "alembic_migration_specialist",
+      "config": {
+        "endpoint": "http://127.0.0.1:11440/v1/chat/completions",
+        "model": "gemma-4-26b-a4b",
+        "api_key_env": "LOCAL_VLLM_DUMMY",
+        "max_tokens": 6000,
+        "timeout_s": 600,
+        "task_md_path": "${task_md_path}",
+        "beacon_state": {
+          "slice_id": "${slice_id}",
+          "task_id": "${slice_id}",
+          "repo_path": "~/Desktop/tgd-platform"
+        }
+      },
+      "ui": {"position": {"x": 720.0, "y": 180.0}, "color": null, "icon": null, "group": "implement"},
+      "metadata": {
+        "description": "Alembic specialist on the 3090 (Gemma 26B-A4B at port 11440). Stages output to ~/Desktop/tgd-platform/ai-queue/staged/<slice_id>/."
+      }
+    },
+    {
+      "id": "validator_3090",
+      "role": "primitive",
+      "kind": "response_validator",
+      "config": {
+        "protocol_id": "alembic_only",
+        "audit_dir": "~/Desktop/ai-pitlane/ai-queue/gemma_work",
+        "slice_id": "${slice_id}",
+        "task_md_path": "${task_md_path}",
+        "max_retries": 1,
+        "vllm_url": "http://127.0.0.1:11440/v1/chat/completions",
+        "model": "gemma-4-26b-a4b",
+        "retry_timeout_s": 600,
+        "retry_max_tokens": 6000
+      },
+      "ui": {"position": {"x": 960.0, "y": 180.0}, "color": null, "icon": null, "group": "implement"},
+      "metadata": {"description": "Catcher: validates 3090's audit tape against the alembic_only protocol."}
+    },
+    {
+      "id": "static_checks",
+      "role": "reviewer",
+      "kind": "static_checks",
+      "config": {
+        "run_ruff": true,
+        "run_import_smoke": true,
+        "run_pytest_collect": false,
+        "run_pytest_full": false,
+        "run_vitest": false,
+        "auto_fix_ruff": true,
+        "ruff_select": "E,F,W,UP,B,SIM",
+        "ruff_ignore": "B008,UP006,UP007"
+      },
+      "ui": {"position": {"x": 1200.0, "y": 80.0}, "color": null, "icon": null, "group": "gate"},
+      "metadata": {
+        "description": "Mechanical gate on the staged migration: ruff (E/F/W/UP/B/SIM) + import smoke. Catches sa.UUID()-style hallucinations the LLM produces. Adapter (review_with_inputs) lifts wo_picker's slice_id + repo_path into a beacon_state for run()."
+      }
+    },
+    {
+      "id": "halt_redo",
+      "role": "halt_detector",
+      "kind": "consecutive_redo",
+      "config": {
+        "work_orders_dir": "~/Desktop/tgd-platform/ai-queue/work-orders/cc-v2",
+        "threshold": 3,
+        "enabled": true
+      },
+      "ui": {"position": {"x": 1200.0, "y": 380.0}, "color": null, "icon": null, "group": "control"},
+      "metadata": {"description": "Halts if any WO accumulates >= 3 consecutive redo verdicts."}
+    },
+    {
+      "id": "error_summary",
+      "role": "primitive",
+      "kind": "error_summary",
+      "config": {
+        "output_path": "~/Desktop/tgd-platform/ai-queue/work-orders/cc-v2/_run_summary.md",
+        "title": "CC v2 alembic lane — run summary",
+        "include_successes": true
+      },
+      "ui": {"position": {"x": 1440.0, "y": 320.0}, "color": null, "icon": null, "group": "report"},
+      "metadata": {"description": "Aggregates upstream node outcomes into a markdown report."}
+    },
+    {
+      "id": "out_status",
+      "role": "reviewer",
+      "kind": "file_output",
+      "config": {
+        "output_path": "~/Desktop/tgd-platform/ai-queue/work-orders/cc-v2/_orchestrator_status.md",
+        "title": "CC v2 alembic lane — orchestrator status"
+      },
+      "ui": {"position": {"x": 1500.0, "y": 180.0}, "color": null, "icon": null, "group": "report"},
+      "metadata": {}
+    }
+  ],
+  "edges": [
+    {"from": "sup_1", "to": "wo_picker", "when_target": null, "required": false, "merge_policy": null, "transform": null, "metadata": {}},
+    {"from": "scan_workorders", "to": "wo_picker", "when_target": null, "required": false, "merge_policy": null, "transform": null, "metadata": {}},
+
+    {"from": "wo_picker", "to": "prompt_3090", "when_target": null, "required": true, "merge_policy": "concat", "transform": "none", "metadata": {"description": "task_md_path templating"}},
+    {"from": "wo_picker", "to": "impl_3090", "when_target": null, "required": true, "merge_policy": "concat", "transform": "none", "metadata": {"description": "slice_id + repo_path templating into beacon_state"}},
+    {"from": "prompt_3090", "to": "impl_3090", "when_target": null, "required": true, "merge_policy": "concat", "transform": "none", "metadata": {"description": "system_prompt injection"}},
+
+    {"from": "wo_picker", "to": "validator_3090", "when_target": null, "required": true, "merge_policy": "concat", "transform": "none", "metadata": {}},
+    {"from": "impl_3090", "to": "validator_3090", "when_target": null, "required": true, "merge_policy": "concat", "transform": "none", "metadata": {}},
+
+    {"from": "wo_picker", "to": "static_checks", "when_target": null, "required": true, "merge_policy": "concat", "transform": "none", "metadata": {"description": "slice_id + repo_path → synthetic beacon_state"}},
+    {"from": "impl_3090", "to": "static_checks", "when_target": null, "required": true, "merge_policy": "concat", "transform": "none", "metadata": {"description": "ensures impl finished before static_checks runs"}},
+    {"from": "validator_3090", "to": "static_checks", "when_target": null, "required": false, "merge_policy": "concat", "transform": "none", "metadata": {"description": "validate before static_checks"}},
+
+    {"from": "static_checks", "to": "halt_redo", "when_target": null, "required": false, "merge_policy": null, "transform": null, "metadata": {"why": "halt_redo runs after each gate verdict"}},
+
+    {"from": "wo_picker", "to": "error_summary", "when_target": null, "required": false, "merge_policy": "concat", "transform": "none", "metadata": {}},
+    {"from": "impl_3090", "to": "error_summary", "when_target": null, "required": false, "merge_policy": "concat", "transform": "none", "metadata": {}},
+    {"from": "validator_3090", "to": "error_summary", "when_target": null, "required": false, "merge_policy": "concat", "transform": "none", "metadata": {}},
+    {"from": "static_checks", "to": "error_summary", "when_target": null, "required": false, "merge_policy": "concat", "transform": "none", "metadata": {}},
+    {"from": "halt_redo", "to": "error_summary", "when_target": null, "required": false, "merge_policy": null, "transform": null, "metadata": {}},
+
+    {"from": "static_checks", "to": "out_status", "when_target": null, "required": false, "merge_policy": "concat", "transform": "none", "metadata": {}},
+    {"from": "error_summary", "to": "out_status", "when_target": null, "required": false, "merge_policy": null, "transform": null, "metadata": {}}
+  ],
+  "triggers": [
+    {"event": "manual", "path": "dashboard-launch", "schedule": null, "metadata": {}}
+  ],
+  "extensions": {}
+}

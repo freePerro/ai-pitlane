@@ -1,0 +1,241 @@
+{
+  "schema_version": 1,
+  "project": {
+    "name": "multivendor",
+    "display_name": "Multi-vendor \u2014 Claude, Codex and a local model in one graph",
+    "description": "The thesis, demonstrated: three implementer backends filling the same role in one DAG, chosen per work-order by a router rather than by editing the graph. A work-order's frontmatter carries `vendor: claude|codex|local`; frontmatter_router projects it to a string and when_target edges activate exactly one lane. Swapping a lane's vendor is a one-field change to node.kind and touches no edge. Self-hosted against this repository, which is what the CLI implementers support today \u2014 they run in _REPO_ROOT and have no target-repo parameter.",
+    "defaults": {
+      "repo_path": "${workspace}",
+      "work_orders_dir": "${workspace}/ai-queue/work-orders",
+      "timeout_s": 900
+    },
+    "validation_config": {
+      "edge_check": "hardfail"
+    }
+  },
+  "budget": {
+    "daily_usd_cap": 5.0,
+    "mode": "hard",
+    "enforcers": [
+      {
+        "kind": "daily_spend",
+        "config": {
+          "max_usd_per_day": 5.0
+        }
+      }
+    ]
+  },
+  "nodes": [
+    {
+      "id": "pick",
+      "role": "primitive",
+      "kind": "work_order_picker",
+      "config": {},
+      "ui": {
+        "position": {
+          "x": 40,
+          "y": 260
+        }
+      },
+      "metadata": {
+        "why": "Grounds the oldest eligible slice and emits its frontmatter, which is what the router reads."
+      }
+    },
+    {
+      "id": "route",
+      "role": "primitive",
+      "kind": "frontmatter_router",
+      "config": {
+        "field": "frontmatter.vendor",
+        "default": "claude"
+      },
+      "ui": {
+        "position": {
+          "x": 260,
+          "y": 260
+        }
+      },
+      "metadata": {
+        "why": "Projects the work-order's chosen vendor to a bare string. Defaults to claude so a work-order that says nothing still runs."
+      }
+    },
+    {
+      "id": "impl_claude",
+      "role": "implementer",
+      "kind": "claude_cli",
+      "config": {
+        "max_commits": 1
+      },
+      "ui": {
+        "position": {
+          "x": 520,
+          "y": 80
+        },
+        "group": "lane"
+      },
+      "metadata": {
+        "why": "Claude Code CLI. Commits its own work, so the node treats a new commit as the success signal."
+      }
+    },
+    {
+      "id": "impl_codex",
+      "role": "implementer",
+      "kind": "codex_cli",
+      "config": {
+        "commit_message": "codex lane: apply slice"
+      },
+      "ui": {
+        "position": {
+          "x": 520,
+          "y": 260
+        },
+        "group": "lane"
+      },
+      "metadata": {
+        "why": "OpenAI Codex CLI. Edits the tree and stops, so this node commits what it left behind \u2014 the contract difference, verified at codex-cli 0.149.1."
+      }
+    },
+    {
+      "id": "impl_local",
+      "role": "implementer",
+      "kind": "gemma_local",
+      "config": {},
+      "ui": {
+        "position": {
+          "x": 520,
+          "y": 440
+        },
+        "group": "lane"
+      },
+      "metadata": {
+        "why": "Local vLLM on 11440. Same role, no vendor account involved at all. Wired identically; requires the endpoint to be up."
+      }
+    },
+    {
+      "id": "checks",
+      "role": "reviewer",
+      "kind": "static_checks",
+      "config": {
+        "run_ruff": true,
+        "run_import_smoke": true,
+        "run_pytest_collect": true,
+        "run_pytest_full": false
+      },
+      "ui": {
+        "position": {
+          "x": 800,
+          "y": 260
+        }
+      },
+      "metadata": {
+        "why": "One judge for every lane. Whichever vendor ran, the bar is the same."
+      }
+    },
+    {
+      "id": "halt",
+      "role": "halt_detector",
+      "kind": "classifier",
+      "config": {},
+      "ui": {
+        "position": {
+          "x": 1020,
+          "y": 260
+        }
+      },
+      "metadata": {
+        "why": "Labels a failure with {category, severity, retryable}, whichever lane produced it."
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "pick",
+      "to": "route",
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {}
+    },
+    {
+      "from": "route",
+      "to": "impl_claude",
+      "when_target": "claude",
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {
+        "why": "Activates only when the work-order asked for claude."
+      }
+    },
+    {
+      "from": "route",
+      "to": "impl_codex",
+      "when_target": "codex",
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {}
+    },
+    {
+      "from": "route",
+      "to": "impl_local",
+      "when_target": "local",
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {}
+    },
+    {
+      "from": "impl_claude",
+      "to": "checks",
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {}
+    },
+    {
+      "from": "impl_codex",
+      "to": "checks",
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {}
+    },
+    {
+      "from": "impl_local",
+      "to": "checks",
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {}
+    },
+    {
+      "from": "checks",
+      "to": "halt",
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {}
+    }
+  ],
+  "triggers": [
+    {
+      "event": "path_modified",
+      "path": "ai-queue/work-orders",
+      "schedule": null,
+      "metadata": {}
+    },
+    {
+      "event": "manual",
+      "path": null,
+      "schedule": null,
+      "metadata": {}
+    }
+  ],
+  "extensions": {}
+}

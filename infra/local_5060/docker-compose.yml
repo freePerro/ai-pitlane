@@ -1,0 +1,43 @@
+services:
+  local_5060:
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda
+    container_name: local_5060
+    restart: unless-stopped
+    ports:
+      - "11441:8080"
+    volumes:
+      - ${HF_CACHE:-${HOME}/.cache/huggingface}:/root/.cache/huggingface
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${LOCAL_5060_GPU:-1}"]
+              capabilities: [gpu]
+    entrypoint: ["/app/llama-server"]
+    command:
+      - -hf
+      - ${LOCAL_5060_MODEL:-ggml-org/gemma-4-E4B-it-GGUF:Q4_K_M}
+      - -c
+      - "${LOCAL_5060_CONTEXT:-8192}"
+      - -t
+      - "${LOCAL_5060_THREADS:-8}"
+      - -ngl
+      - "999"
+      - -np
+      - "1"
+      - -b
+      - "512"
+      - -ub
+      - "512"
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - -fa
+      - "on"
+      - --no-mmproj
+      - --alias
+      - local_5060
+      - --reasoning-budget
+      - "0"

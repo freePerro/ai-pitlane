@@ -1,0 +1,104 @@
+{
+  "schema_version": 1,
+  "project": {
+    "name": "default",
+    "display_name": "Default (local-only, zero budget)",
+    "description": "Minimal local starter graph. Paid API budgets are set to zero by default; raise caps explicitly before using paid implementers.",
+    "metadata": {},
+    "beacon_config": {},
+    "handoff_config": {
+      "output_mode": "both",
+      "required_handoff_mode": "hardfail"
+    }
+  },
+  "budget": {
+    "daily_usd_cap": 0.0,
+    "mode": "hard",
+    "enforcers": [
+      {
+        "kind": "litellm",
+        "config": {
+          "daily_usd_cap": 0.0,
+          "mode": "hard"
+        }
+      },
+      {
+        "kind": "claude_counter",
+        "config": {
+          "max_dispatches_per_day": 0
+        }
+      }
+    ],
+    "extensions": {}
+  },
+  "nodes": [
+    {
+      "id": "sup_1",
+      "role": "supervisor",
+      "kind": "deterministic_python",
+      "config": {},
+      "ui": {
+        "position": {"x": 100.0, "y": 100.0},
+        "color": null,
+        "icon": null,
+        "group": null
+      },
+      "metadata": {}
+    },
+    {
+      "id": "impl_1",
+      "role": "implementer",
+      "kind": "gemma_local",
+      "config": {},
+      "ui": {
+        "position": {"x": 400.0, "y": 100.0},
+        "color": null,
+        "icon": null,
+        "group": null
+      },
+      "metadata": {}
+    },
+    {
+      "id": "rev_1",
+      "role": "reviewer",
+      "kind": "local_ai",
+      "config": {},
+      "ui": {
+        "position": {"x": 700.0, "y": 100.0},
+        "color": null,
+        "icon": null,
+        "group": null
+      },
+      "metadata": {}
+    }
+  ],
+  "edges": [
+    {
+      "from": "sup_1",
+      "to": "impl_1",
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {}
+    },
+    {
+      "from": "impl_1",
+      "to": "rev_1",
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {}
+    }
+  ],
+  "triggers": [
+    {
+      "event": "manual",
+      "path": "dashboard-launch",
+      "schedule": null,
+      "metadata": {}
+    }
+  ],
+  "extensions": {}
+}

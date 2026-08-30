@@ -1,0 +1,1363 @@
+{
+  "schema_version": 1,
+  "project": {
+    "name": "cc-v2-multilane",
+    "display_name": "CC v2 \u2014 Multi-lane (slice_type-routed)",
+    "description": "One graph, N lanes. wo_picker emits frontmatter; frontmatter_router projects slice_type into a string; downstream prompt_compose / impl / validator nodes are gated by when_target string equality. Add a new lane = add specialist + protocol + when_target edges. NO finalizer \u2014 staged output stays in ai-queue/staged/. Lanes wired today: alembic, python_module. Add fastapi_router / pytest / celery_task / vue_view / etc. as Phase B+ slices need them.",
+    "metadata": {
+      "pattern": "frontmatter_router \u2192 when_target lanes \u2192 static_checks",
+      "topology": "scan -> pick -> route -> [N lanes] -> static_checks -> reports"
+    },
+    "beacon_config": {},
+    "handoff_config": {
+      "output_mode": "both",
+      "required_handoff_mode": "hardfail"
+    },
+    "defaults": {
+      "api_key_env": "LOCAL_VLLM_DUMMY",
+      "audit_dir": "${workspace}/ai-queue/gemma_work",
+      "endpoint": "http://127.0.0.1:11440/v1/chat/completions",
+      "max_retries": 1,
+      "max_tokens": 6000,
+      "model": "gemma-4-26b-a4b",
+      "retry_max_tokens": 6000,
+      "retry_timeout_s": 600,
+      "vllm_url": "http://127.0.0.1:11440/v1/chat/completions"
+    }
+  },
+  "budget": {
+    "daily_usd_cap": 0.0,
+    "mode": "hard",
+    "enforcers": [
+      {
+        "kind": "litellm",
+        "config": {
+          "daily_usd_cap": 0.0,
+          "mode": "hard"
+        }
+      },
+      {
+        "kind": "claude_counter",
+        "config": {
+          "max_dispatches_per_day": 0
+        }
+      }
+    ],
+    "extensions": {}
+  },
+  "nodes": [
+    {
+      "id": "sup_1",
+      "role": "supervisor",
+      "kind": "deterministic_python",
+      "config": {},
+      "ui": {
+        "position": {
+          "x": 60.0,
+          "y": 320.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "control"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "scan_workorders",
+      "role": "scanner",
+      "kind": "scan_target",
+      "config": {
+        "label": "CC v2 work-orders directory",
+        "scan_mode": "directory",
+        "scan_path": "~/Desktop/tgd-platform/ai-queue/work-orders/cc-v2"
+      },
+      "ui": {
+        "position": {
+          "x": 60.0,
+          "y": 180.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "control"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "wo_picker",
+      "role": "primitive",
+      "kind": "work_order_picker",
+      "config": {
+        "work_orders_dir": "~/Desktop/tgd-platform/ai-queue/work-orders/cc-v2",
+        "repo_path": "~/Desktop/tgd-platform"
+      },
+      "ui": {
+        "position": {
+          "x": 240.0,
+          "y": 180.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "control"
+      },
+      "metadata": {
+        "description": "Picks oldest pending WO with deps satisfied. Emits slice_id, task_md_path, frontmatter."
+      }
+    },
+    {
+      "id": "route_by_slice_type",
+      "role": "primitive",
+      "kind": "frontmatter_router",
+      "config": {
+        "field": "frontmatter.slice_type"
+      },
+      "ui": {
+        "position": {
+          "x": 420.0,
+          "y": 180.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "control"
+      },
+      "metadata": {
+        "description": "Outputs frontmatter.slice_type as a string. Downstream edges gate via when_target string equality."
+      }
+    },
+    {
+      "id": "prompt_alembic",
+      "role": "primitive",
+      "kind": "prompt_compose",
+      "config": {
+        "protocol_id": "alembic_only",
+        "task_md_path": "${task_md_path}"
+      },
+      "ui": {
+        "position": {
+          "x": 600.0,
+          "y": 80.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "alembic_lane"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "impl_alembic",
+      "role": "implementer",
+      "kind": "alembic_migration_specialist",
+      "config": {
+        "timeout_s": 600,
+        "task_md_path": "${task_md_path}",
+        "beacon_state": {
+          "slice_id": "${slice_id}",
+          "task_id": "${slice_id}",
+          "repo_path": "~/Desktop/tgd-platform"
+        }
+      },
+      "ui": {
+        "position": {
+          "x": 780.0,
+          "y": 80.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "alembic_lane"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "validator_alembic",
+      "role": "primitive",
+      "kind": "response_validator",
+      "config": {
+        "protocol_id": "alembic_only",
+        "slice_id": "${slice_id}",
+        "task_md_path": "${task_md_path}"
+      },
+      "ui": {
+        "position": {
+          "x": 960.0,
+          "y": 80.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "alembic_lane"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "prompt_pymod",
+      "role": "primitive",
+      "kind": "prompt_compose",
+      "config": {
+        "protocol_id": "python_module_only",
+        "task_md_path": "${task_md_path}"
+      },
+      "ui": {
+        "position": {
+          "x": 600.0,
+          "y": 280.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "pymod_lane"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "impl_pymod",
+      "role": "implementer",
+      "kind": "cc_python_module_specialist",
+      "config": {
+        "timeout_s": 600,
+        "task_md_path": "${task_md_path}",
+        "beacon_state": {
+          "slice_id": "${slice_id}",
+          "task_id": "${slice_id}",
+          "repo_path": "~/Desktop/tgd-platform"
+        }
+      },
+      "ui": {
+        "position": {
+          "x": 780.0,
+          "y": 280.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "pymod_lane"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "validator_pymod",
+      "role": "primitive",
+      "kind": "response_validator",
+      "config": {
+        "protocol_id": "python_module_only",
+        "slice_id": "${slice_id}",
+        "task_md_path": "${task_md_path}"
+      },
+      "ui": {
+        "position": {
+          "x": 960.0,
+          "y": 280.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "pymod_lane"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "prompt_fastapi",
+      "role": "primitive",
+      "kind": "prompt_compose",
+      "config": {
+        "protocol_id": "fastapi_router_only",
+        "task_md_path": "${task_md_path}"
+      },
+      "ui": {
+        "position": {
+          "x": 600.0,
+          "y": 480.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "fastapi_lane"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "impl_fastapi",
+      "role": "implementer",
+      "kind": "cc_fastapi_router_specialist",
+      "config": {
+        "timeout_s": 600,
+        "task_md_path": "${task_md_path}",
+        "beacon_state": {
+          "slice_id": "${slice_id}",
+          "task_id": "${slice_id}",
+          "repo_path": "~/Desktop/tgd-platform"
+        }
+      },
+      "ui": {
+        "position": {
+          "x": 780.0,
+          "y": 480.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "fastapi_lane"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "validator_fastapi",
+      "role": "primitive",
+      "kind": "response_validator",
+      "config": {
+        "protocol_id": "fastapi_router_only",
+        "slice_id": "${slice_id}",
+        "task_md_path": "${task_md_path}"
+      },
+      "ui": {
+        "position": {
+          "x": 960.0,
+          "y": 480.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "fastapi_lane"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "prompt_pytest",
+      "role": "primitive",
+      "kind": "prompt_compose",
+      "config": {
+        "protocol_id": "pytest_only",
+        "task_md_path": "${task_md_path}"
+      },
+      "ui": {
+        "position": {
+          "x": 600.0,
+          "y": 580.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "pytest_lane"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "impl_pytest",
+      "role": "implementer",
+      "kind": "cc_pytest_specialist",
+      "config": {
+        "timeout_s": 600,
+        "task_md_path": "${task_md_path}",
+        "beacon_state": {
+          "slice_id": "${slice_id}",
+          "task_id": "${slice_id}",
+          "repo_path": "~/Desktop/tgd-platform"
+        }
+      },
+      "ui": {
+        "position": {
+          "x": 780.0,
+          "y": 580.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "pytest_lane"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "validator_pytest",
+      "role": "primitive",
+      "kind": "response_validator",
+      "config": {
+        "protocol_id": "pytest_only",
+        "slice_id": "${slice_id}",
+        "task_md_path": "${task_md_path}"
+      },
+      "ui": {
+        "position": {
+          "x": 960.0,
+          "y": 580.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "pytest_lane"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "prompt_celery",
+      "role": "primitive",
+      "kind": "prompt_compose",
+      "config": {
+        "protocol_id": "celery_task_only",
+        "task_md_path": "${task_md_path}"
+      },
+      "ui": {
+        "position": {
+          "x": 600.0,
+          "y": 680.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "celery_lane"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "impl_celery",
+      "role": "implementer",
+      "kind": "cc_celery_task_specialist",
+      "config": {
+        "timeout_s": 600,
+        "task_md_path": "${task_md_path}",
+        "beacon_state": {
+          "slice_id": "${slice_id}",
+          "task_id": "${slice_id}",
+          "repo_path": "~/Desktop/tgd-platform"
+        }
+      },
+      "ui": {
+        "position": {
+          "x": 780.0,
+          "y": 680.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "celery_lane"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "validator_celery",
+      "role": "primitive",
+      "kind": "response_validator",
+      "config": {
+        "protocol_id": "celery_task_only",
+        "slice_id": "${slice_id}",
+        "task_md_path": "${task_md_path}"
+      },
+      "ui": {
+        "position": {
+          "x": 960.0,
+          "y": 680.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "celery_lane"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "static_checks",
+      "role": "reviewer",
+      "kind": "static_checks",
+      "config": {
+        "run_ruff": true,
+        "run_import_smoke": true,
+        "run_pytest_collect": false,
+        "run_pytest_full": false,
+        "run_vitest": false,
+        "auto_fix_ruff": true,
+        "ruff_select": "E,F,W,UP,B,SIM",
+        "ruff_ignore": "B008,UP006,UP007"
+      },
+      "ui": {
+        "position": {
+          "x": 1200.0,
+          "y": 180.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "gate"
+      },
+      "metadata": {
+        "description": "Mechanical gate. Both impl_alembic and impl_pymod feed in; static_checks finds the staged dir from whichever lane fired."
+      }
+    },
+    {
+      "id": "sql_schema_match",
+      "role": "reviewer",
+      "kind": "sql_schema_match",
+      "config": {
+        "schema_dirs": [
+          "tgd/migrations/versions"
+        ],
+        "ignore_tables": []
+      },
+      "ui": {
+        "position": {
+          "x": 1380.0,
+          "y": 180.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "gate"
+      },
+      "metadata": {
+        "description": "Catches column-name drift between staged SQL and the schema known from migrations (live + sibling staged). Runs alongside static_checks."
+      }
+    },
+    {
+      "id": "alembic_sanity",
+      "role": "reviewer",
+      "kind": "alembic_sanity",
+      "config": {
+        "max_revision_len": 32
+      },
+      "ui": {
+        "position": {
+          "x": 1380.0,
+          "y": 80.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "gate"
+      },
+      "metadata": {
+        "description": "Loads each staged alembic migration, runs upgrade() under an op-shim that uses real SA constructors. Catches: invalid Index kwargs (postgresql_order_by/_descending), positional sa.text in Column, op.execute extra args, missing PK, revision name >32 chars, bare-string server_default on JSONB/Boolean."
+      }
+    },
+    {
+      "id": "halt_redo",
+      "role": "halt_detector",
+      "kind": "consecutive_redo",
+      "config": {
+        "work_orders_dir": "~/Desktop/tgd-platform/ai-queue/work-orders/cc-v2",
+        "threshold": 3,
+        "enabled": true
+      },
+      "ui": {
+        "position": {
+          "x": 1200.0,
+          "y": 380.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "control"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "error_summary",
+      "role": "primitive",
+      "kind": "error_summary",
+      "config": {
+        "output_path": "~/Desktop/tgd-platform/ai-queue/work-orders/cc-v2/_run_summary.md",
+        "title": "CC v2 multilane \u2014 run summary",
+        "include_successes": true
+      },
+      "ui": {
+        "position": {
+          "x": 1440.0,
+          "y": 320.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "report"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "out_status",
+      "role": "reviewer",
+      "kind": "file_output",
+      "config": {
+        "output_path": "~/Desktop/tgd-platform/ai-queue/work-orders/cc-v2/_orchestrator_status.md",
+        "title": "CC v2 multilane \u2014 orchestrator status"
+      },
+      "ui": {
+        "position": {
+          "x": 1500.0,
+          "y": 180.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "report"
+      },
+      "metadata": {}
+    }
+  ],
+  "edges": [
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "sup_1",
+      "to": "wo_picker"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "scan_workorders",
+      "to": "wo_picker"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "wo_picker output dict feeds the router"
+      },
+      "from": "wo_picker",
+      "to": "route_by_slice_type"
+    },
+    {
+      "when_target": "alembic",
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "Gate: only fire the alembic lane when slice_type == 'alembic'"
+      },
+      "from": "route_by_slice_type",
+      "to": "prompt_alembic"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "task_md_path templating source"
+      },
+      "from": "wo_picker",
+      "to": "prompt_alembic"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "wo_picker",
+      "to": "impl_alembic"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "prompt_alembic",
+      "to": "impl_alembic"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "wo_picker",
+      "to": "validator_alembic"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "impl_alembic",
+      "to": "validator_alembic"
+    },
+    {
+      "when_target": "python_module",
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "Gate: only fire the pymod lane when slice_type == 'python_module'"
+      },
+      "from": "route_by_slice_type",
+      "to": "prompt_pymod"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "wo_picker",
+      "to": "prompt_pymod"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "wo_picker",
+      "to": "impl_pymod"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "prompt_pymod",
+      "to": "impl_pymod"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "wo_picker",
+      "to": "validator_pymod"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "impl_pymod",
+      "to": "validator_pymod"
+    },
+    {
+      "when_target": "fastapi_router",
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "Gate: only fire the fastapi lane when slice_type == 'fastapi_router'"
+      },
+      "from": "route_by_slice_type",
+      "to": "prompt_fastapi"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "wo_picker",
+      "to": "prompt_fastapi"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "wo_picker",
+      "to": "impl_fastapi"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "prompt_fastapi",
+      "to": "impl_fastapi"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "wo_picker",
+      "to": "validator_fastapi"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "impl_fastapi",
+      "to": "validator_fastapi"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "slice_id + repo_path for synthetic beacon_state"
+      },
+      "from": "wo_picker",
+      "to": "static_checks"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "alembic lane impl result (skipped if lane didn't fire)"
+      },
+      "from": "impl_alembic",
+      "to": "static_checks"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "pymod lane impl result"
+      },
+      "from": "impl_pymod",
+      "to": "static_checks"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "fastapi lane impl result"
+      },
+      "from": "impl_fastapi",
+      "to": "static_checks"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "validator_alembic",
+      "to": "static_checks"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "validator_pymod",
+      "to": "static_checks"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "validator_fastapi",
+      "to": "static_checks"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "pytest lane impl result"
+      },
+      "from": "impl_pytest",
+      "to": "static_checks"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "validator_pytest",
+      "to": "static_checks"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "celery lane impl result"
+      },
+      "from": "impl_celery",
+      "to": "static_checks"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "validator_celery",
+      "to": "static_checks"
+    },
+    {
+      "when_target": "pytest",
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "Gate: only fire the pytest lane when slice_type == 'pytest'"
+      },
+      "from": "route_by_slice_type",
+      "to": "prompt_pytest"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "wo_picker",
+      "to": "prompt_pytest"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "wo_picker",
+      "to": "impl_pytest"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "prompt_pytest",
+      "to": "impl_pytest"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "wo_picker",
+      "to": "validator_pytest"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "impl_pytest",
+      "to": "validator_pytest"
+    },
+    {
+      "when_target": "celery_task",
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "Gate: only fire the celery lane when slice_type == 'celery_task'"
+      },
+      "from": "route_by_slice_type",
+      "to": "prompt_celery"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "wo_picker",
+      "to": "prompt_celery"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "wo_picker",
+      "to": "impl_celery"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "prompt_celery",
+      "to": "impl_celery"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "wo_picker",
+      "to": "validator_celery"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "impl_celery",
+      "to": "validator_celery"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "slice_id + repo_path for derive_beacon"
+      },
+      "from": "wo_picker",
+      "to": "sql_schema_match"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "impl_alembic",
+      "to": "sql_schema_match"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "impl_pymod",
+      "to": "sql_schema_match"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "impl_fastapi",
+      "to": "sql_schema_match"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "impl_pytest",
+      "to": "sql_schema_match"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "impl_celery",
+      "to": "sql_schema_match"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "slice_id + repo_path"
+      },
+      "from": "wo_picker",
+      "to": "alembic_sanity"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "impl_alembic",
+      "to": "alembic_sanity"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "alembic_sanity",
+      "to": "halt_redo"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "alembic_sanity",
+      "to": "error_summary"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "alembic_sanity",
+      "to": "out_status"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "static_checks",
+      "to": "halt_redo"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "sql_schema_match",
+      "to": "halt_redo"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "sql_schema_match",
+      "to": "error_summary"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "sql_schema_match",
+      "to": "out_status"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "wo_picker",
+      "to": "error_summary"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "impl_alembic",
+      "to": "error_summary"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "impl_pymod",
+      "to": "error_summary"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "impl_fastapi",
+      "to": "error_summary"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "validator_alembic",
+      "to": "error_summary"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "validator_pymod",
+      "to": "error_summary"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "validator_fastapi",
+      "to": "error_summary"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "static_checks",
+      "to": "error_summary"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "halt_redo",
+      "to": "error_summary"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "static_checks",
+      "to": "out_status"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "error_summary",
+      "to": "out_status"
+    },
+    {
+      "when_target": "alembic",
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "Gate: alembic specialist belongs to the alembic lane. Without this the node has no gated incoming edge, so wo_picker alone activates it and it runs whatever the router chose."
+      },
+      "from": "route_by_slice_type",
+      "to": "impl_alembic"
+    },
+    {
+      "when_target": "alembic",
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "Gate: the alembic protocol validator only judges its own lane."
+      },
+      "from": "route_by_slice_type",
+      "to": "validator_alembic"
+    },
+    {
+      "when_target": "python_module",
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "Gate: pymod specialist belongs to the python_module lane. Without this the node has no gated incoming edge, so wo_picker alone activates it and it runs whatever the router chose."
+      },
+      "from": "route_by_slice_type",
+      "to": "impl_pymod"
+    },
+    {
+      "when_target": "python_module",
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "Gate: the python_module protocol validator only judges its own lane."
+      },
+      "from": "route_by_slice_type",
+      "to": "validator_pymod"
+    },
+    {
+      "when_target": "fastapi_router",
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "Gate: fastapi specialist belongs to the fastapi_router lane. Without this the node has no gated incoming edge, so wo_picker alone activates it and it runs whatever the router chose."
+      },
+      "from": "route_by_slice_type",
+      "to": "impl_fastapi"
+    },
+    {
+      "when_target": "fastapi_router",
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "Gate: the fastapi_router protocol validator only judges its own lane."
+      },
+      "from": "route_by_slice_type",
+      "to": "validator_fastapi"
+    },
+    {
+      "when_target": "pytest",
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "Gate: pytest specialist belongs to the pytest lane. Without this the node has no gated incoming edge, so wo_picker alone activates it and it runs whatever the router chose."
+      },
+      "from": "route_by_slice_type",
+      "to": "impl_pytest"
+    },
+    {
+      "when_target": "pytest",
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "Gate: the pytest protocol validator only judges its own lane."
+      },
+      "from": "route_by_slice_type",
+      "to": "validator_pytest"
+    },
+    {
+      "when_target": "celery_task",
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "Gate: celery specialist belongs to the celery_task lane. Without this the node has no gated incoming edge, so wo_picker alone activates it and it runs whatever the router chose."
+      },
+      "from": "route_by_slice_type",
+      "to": "impl_celery"
+    },
+    {
+      "when_target": "celery_task",
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "Gate: the celery_task protocol validator only judges its own lane."
+      },
+      "from": "route_by_slice_type",
+      "to": "validator_celery"
+    },
+    {
+      "when_target": "alembic",
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "Gate: alembic_sanity is alembic-lane-exclusive \u2014 it has nothing to check on any other slice type."
+      },
+      "from": "route_by_slice_type",
+      "to": "alembic_sanity"
+    }
+  ],
+  "triggers": [
+    {
+      "event": "manual",
+      "path": "dashboard-launch",
+      "schedule": null,
+      "metadata": {}
+    }
+  ],
+  "extensions": {}
+}

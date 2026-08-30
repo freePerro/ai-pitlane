@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "ai-pitlane": {
+      "command": "/path/to/ai-pitlane/.venv/bin/python",
+      "args": [
+        "-m",
+        "orchestrator.mcp_server"
+      ],
+      "cwd": "/path/to/ai-pitlane"
+    }
+  }
+}

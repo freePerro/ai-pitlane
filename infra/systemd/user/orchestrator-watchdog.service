@@ -1,0 +1,14 @@
+[Unit]
+Description=Orchestrator Watchdog (user)
+After=default.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Desktop/ai-pitlane
+ExecStart=%h/Desktop/ai-pitlane/.venv/bin/python -m orchestrator.watchdog
+Restart=on-failure
+RestartSec=2
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target

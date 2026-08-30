@@ -1,0 +1,165 @@
+{
+  "schema_version": 1,
+  "project": {
+    "name": "red_team",
+    "display_name": "Red Team",
+    "description": "Local red-team security review: a small RTX 5060-backed model scouts for candidate security issues, a local verifier reviews them, and file_output writes the final markdown artifact.",
+    "metadata": {
+      "primary_artifact": "ai-queue/red_team/findings.md",
+      "scout_model": "local_5060",
+      "verifier_model": "gemma-4-26b-a4b"
+    },
+    "beacon_config": {},
+    "handoff_config": {
+      "output_mode": "both",
+      "required_handoff_mode": "hardfail"
+    }
+  },
+  "budget": {
+    "daily_usd_cap": 0.0,
+    "mode": "hard",
+    "enforcers": [
+      {
+        "kind": "litellm",
+        "config": {
+          "daily_usd_cap": 0.0,
+          "mode": "hard"
+        }
+      },
+      {
+        "kind": "claude_counter",
+        "config": {
+          "max_dispatches_per_day": 0
+        }
+      }
+    ],
+    "extensions": {}
+  },
+  "nodes": [
+    {
+      "id": "scan_target",
+      "role": "scanner",
+      "kind": "scan_target",
+      "config": {
+        "label": "Repository source",
+        "scan_mode": "directory",
+        "scan_path": "."
+      },
+      "ui": {
+        "position": {"x": 80.0, "y": 220.0},
+        "color": null,
+        "icon": null,
+        "group": "red-team"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "foreach_files",
+      "role": "primitive",
+      "kind": "foreach",
+      "config": {
+        "item_source": "scan_target_files",
+        "glob": "**/*",
+        "extensions": ["py", "js", "ts", "vue", "go", "rs"],
+        "exclude": [
+          ".git/**",
+          ".venv/**",
+          "node_modules/**",
+          "__pycache__/**",
+          ".mypy_cache/**",
+          ".pytest_cache/**"
+        ],
+        "max_items": 50,
+        "fail_empty": false,
+        "label": "For each source file"
+      },
+      "ui": {
+        "position": {"x": 380.0, "y": 220.0},
+        "color": null,
+        "icon": null,
+        "group": "red-team"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "scout_5060",
+      "role": "scanner",
+      "kind": "local_5060_security_scout",
+      "config": {
+        "max_files": 1,
+        "foreach_error_mode": "collect_errors"
+      },
+      "ui": {
+        "position": {"x": 700.0, "y": 220.0},
+        "color": null,
+        "icon": null,
+        "group": "red-team"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "collect_findings",
+      "role": "primitive",
+      "kind": "foreach_collect",
+      "config": {
+        "collect_as": "findings_report",
+        "include_errors": true,
+        "scanner_kind": "foreach_collect"
+      },
+      "ui": {
+        "position": {"x": 1020.0, "y": 220.0},
+        "color": null,
+        "icon": null,
+        "group": "red-team"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "gemma_verify",
+      "role": "reviewer",
+      "kind": "red_team_gemma_verifier",
+      "config": {
+        "chunk_size": 40
+      },
+      "ui": {
+        "position": {"x": 1340.0, "y": 220.0},
+        "color": null,
+        "icon": null,
+        "group": "red-team"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "write_findings",
+      "role": "reviewer",
+      "kind": "file_output",
+      "config": {
+        "output_path": "ai-queue/red_team/findings.md",
+        "title": "Red Team Findings"
+      },
+      "ui": {
+        "position": {"x": 1660.0, "y": 220.0},
+        "color": null,
+        "icon": null,
+        "group": "red-team"
+      },
+      "metadata": {}
+    }
+  ],
+  "edges": [
+    {"from": "scan_target", "to": "foreach_files", "when_target": null, "required": true, "merge_policy": "concat", "transform": "none", "metadata": {}},
+    {"from": "foreach_files", "to": "scout_5060", "when_target": null, "required": true, "merge_policy": "concat", "transform": "none", "metadata": {}},
+    {"from": "scout_5060", "to": "collect_findings", "when_target": null, "required": true, "merge_policy": "concat", "transform": "none", "metadata": {}},
+    {"from": "collect_findings", "to": "gemma_verify", "when_target": null, "required": false, "merge_policy": "concat", "transform": "findings_only", "metadata": {}},
+    {"from": "gemma_verify", "to": "write_findings", "when_target": null, "required": false, "merge_policy": "concat", "transform": "none", "metadata": {}}
+  ],
+  "triggers": [
+    {
+      "event": "manual",
+      "path": "dashboard-launch",
+      "schedule": null,
+      "metadata": {}
+    }
+  ],
+  "extensions": {}
+}

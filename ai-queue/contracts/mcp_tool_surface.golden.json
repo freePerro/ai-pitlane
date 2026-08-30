@@ -1,0 +1,1097 @@
+{
+  "tool_count": 119,
+  "tools": {
+    "abort_launch": {
+      "properties": [
+        "dry_run"
+      ],
+      "required": []
+    },
+    "add_node": {
+      "properties": [
+        "config",
+        "kind",
+        "metadata",
+        "node_id",
+        "position",
+        "project",
+        "role",
+        "x",
+        "y"
+      ],
+      "required": [
+        "kind",
+        "node_id",
+        "role"
+      ]
+    },
+    "add_trigger": {
+      "properties": [
+        "commit_message",
+        "dry_run",
+        "event",
+        "kind",
+        "metadata",
+        "path",
+        "project",
+        "schedule",
+        "transaction_id"
+      ],
+      "required": []
+    },
+    "apply_graph_diff": {
+      "properties": [
+        "commit_message",
+        "dry_run",
+        "ops",
+        "project",
+        "transaction_id"
+      ],
+      "required": [
+        "ops"
+      ]
+    },
+    "apply_template": {
+      "properties": [
+        "offset_x",
+        "offset_y",
+        "project",
+        "suffix",
+        "template"
+      ],
+      "required": [
+        "template"
+      ]
+    },
+    "apply_template_with_params": {
+      "properties": [],
+      "required": []
+    },
+    "archive_project": {
+      "properties": [
+        "commit_message",
+        "dry_run",
+        "name",
+        "project",
+        "transaction_id"
+      ],
+      "required": []
+    },
+    "bulk_remove_nodes": {
+      "properties": [
+        "commit_message",
+        "dry_run",
+        "node_ids",
+        "project",
+        "transaction_id"
+      ],
+      "required": [
+        "node_ids"
+      ]
+    },
+    "cancel_node": {
+      "properties": [
+        "dry_run",
+        "node_id",
+        "run_id"
+      ],
+      "required": [
+        "node_id",
+        "run_id"
+      ]
+    },
+    "clone_node": {
+      "properties": [
+        "commit_message",
+        "dry_run",
+        "dx",
+        "dy",
+        "new_id",
+        "node_id",
+        "project",
+        "transaction_id"
+      ],
+      "required": [
+        "new_id",
+        "node_id"
+      ]
+    },
+    "clone_project": {
+      "properties": [
+        "commit_message",
+        "dry_run",
+        "dst",
+        "name",
+        "src",
+        "transaction_id"
+      ],
+      "required": [
+        "src"
+      ]
+    },
+    "compare_runs": {
+      "properties": [
+        "left_run_id",
+        "right_run_id"
+      ],
+      "required": [
+        "left_run_id",
+        "right_run_id"
+      ]
+    },
+    "connect_nodes": {
+      "properties": [
+        "merge_policy",
+        "metadata",
+        "project",
+        "required",
+        "source",
+        "target",
+        "transform",
+        "when_target"
+      ],
+      "required": [
+        "source",
+        "target"
+      ]
+    },
+    "create_foreach_scan_pipeline": {
+      "properties": [
+        "exclude",
+        "extensions",
+        "foreach_error_mode",
+        "glob",
+        "max_items",
+        "output_path",
+        "prefix",
+        "project",
+        "reviewer_kind",
+        "scan_mode",
+        "scan_path",
+        "scanner_kind",
+        "x",
+        "y"
+      ],
+      "required": []
+    },
+    "create_graph_snapshot": {
+      "properties": [
+        "project",
+        "reason"
+      ],
+      "required": []
+    },
+    "create_project": {
+      "properties": [
+        "commit_message",
+        "description",
+        "display_name",
+        "dry_run",
+        "name",
+        "transaction_id"
+      ],
+      "required": [
+        "name"
+      ]
+    },
+    "create_project_from_template": {
+      "properties": [
+        "activate",
+        "description",
+        "display_name",
+        "name",
+        "template"
+      ],
+      "required": [
+        "name",
+        "template"
+      ]
+    },
+    "dashboard_routes": {
+      "properties": [],
+      "required": []
+    },
+    "delete_artifact": {
+      "properties": [
+        "confirm",
+        "dry_run",
+        "path"
+      ],
+      "required": [
+        "path"
+      ]
+    },
+    "delete_project": {
+      "properties": [
+        "confirm",
+        "dry_run",
+        "name",
+        "project"
+      ],
+      "required": []
+    },
+    "delete_snapshot": {
+      "properties": [
+        "commit_message",
+        "dry_run",
+        "project",
+        "snapshot_id",
+        "transaction_id"
+      ],
+      "required": [
+        "snapshot_id"
+      ]
+    },
+    "delete_template": {
+      "properties": [
+        "name"
+      ],
+      "required": [
+        "name"
+      ]
+    },
+    "disconnect_nodes": {
+      "properties": [
+        "project",
+        "source",
+        "target",
+        "when_target"
+      ],
+      "required": [
+        "source",
+        "target"
+      ]
+    },
+    "discover_repos": {
+      "properties": [],
+      "required": []
+    },
+    "export_plugin": {
+      "properties": [
+        "path"
+      ],
+      "required": [
+        "path"
+      ]
+    },
+    "export_project": {
+      "properties": [
+        "commit_message",
+        "dry_run",
+        "name",
+        "path",
+        "project",
+        "transaction_id"
+      ],
+      "required": []
+    },
+    "export_template": {
+      "properties": [
+        "commit_message",
+        "dry_run",
+        "name",
+        "path",
+        "transaction_id"
+      ],
+      "required": [
+        "name"
+      ]
+    },
+    "find_nodes": {
+      "properties": [
+        "has_config_key",
+        "kind",
+        "project",
+        "role"
+      ],
+      "required": []
+    },
+    "gemma_pool_status": {
+      "properties": [
+        "url"
+      ],
+      "required": []
+    },
+    "get_beacon_state": {
+      "properties": [
+        "project"
+      ],
+      "required": []
+    },
+    "get_graph": {
+      "properties": [
+        "project"
+      ],
+      "required": []
+    },
+    "get_plugin_schema": {
+      "properties": [
+        "kind",
+        "role"
+      ],
+      "required": [
+        "kind",
+        "role"
+      ]
+    },
+    "get_run": {
+      "properties": [
+        "run_id"
+      ],
+      "required": [
+        "run_id"
+      ]
+    },
+    "get_run_node_output": {
+      "properties": [
+        "node_id",
+        "run_id"
+      ],
+      "required": [
+        "node_id",
+        "run_id"
+      ]
+    },
+    "get_run_nodes": {
+      "properties": [
+        "run_id"
+      ],
+      "required": [
+        "run_id"
+      ]
+    },
+    "health": {
+      "properties": [],
+      "required": []
+    },
+    "import_plugin": {
+      "properties": [],
+      "required": []
+    },
+    "import_project": {
+      "properties": [
+        "commit_message",
+        "dry_run",
+        "name",
+        "path",
+        "transaction_id"
+      ],
+      "required": [
+        "path"
+      ]
+    },
+    "import_template": {
+      "properties": [],
+      "required": []
+    },
+    "install_triggers": {
+      "properties": [
+        "dry_run",
+        "project"
+      ],
+      "required": []
+    },
+    "launch_project": {
+      "properties": [
+        "confirm",
+        "project",
+        "reason",
+        "repo_path",
+        "task_md"
+      ],
+      "required": [
+        "confirm"
+      ]
+    },
+    "launch_red_team_diff": {
+      "properties": [
+        "base_ref",
+        "confirm",
+        "include_untracked",
+        "limit",
+        "output_path",
+        "project",
+        "reason",
+        "repo_path",
+        "source_project"
+      ],
+      "required": []
+    },
+    "launch_status": {
+      "properties": [],
+      "required": []
+    },
+    "list_artifacts": {
+      "properties": [
+        "limit",
+        "max_size",
+        "min_size",
+        "project",
+        "root",
+        "run_id",
+        "since",
+        "suffix"
+      ],
+      "required": []
+    },
+    "list_directory": {
+      "properties": [
+        "include_files",
+        "path",
+        "recursive"
+      ],
+      "required": []
+    },
+    "list_files": {
+      "properties": [],
+      "required": []
+    },
+    "list_graph_snapshots": {
+      "properties": [
+        "project"
+      ],
+      "required": []
+    },
+    "list_plugin_constants": {
+      "properties": [
+        "kind",
+        "role"
+      ],
+      "required": [
+        "kind",
+        "role"
+      ]
+    },
+    "list_plugins": {
+      "properties": [],
+      "required": []
+    },
+    "list_projects": {
+      "properties": [],
+      "required": []
+    },
+    "list_runs": {
+      "properties": [
+        "limit",
+        "project",
+        "since",
+        "status"
+      ],
+      "required": []
+    },
+    "list_templates": {
+      "properties": [],
+      "required": []
+    },
+    "list_triggers": {
+      "properties": [
+        "project"
+      ],
+      "required": []
+    },
+    "llm_endpoint_probe": {
+      "properties": [
+        "model",
+        "timeout",
+        "url"
+      ],
+      "required": []
+    },
+    "local_5060_status": {
+      "properties": [
+        "url"
+      ],
+      "required": []
+    },
+    "mcp_capabilities": {
+      "properties": [],
+      "required": []
+    },
+    "pause_run": {
+      "properties": [
+        "dry_run",
+        "run_id"
+      ],
+      "required": [
+        "run_id"
+      ]
+    },
+    "plugin_authoring_guide": {
+      "properties": [],
+      "required": []
+    },
+    "plugin_capabilities": {
+      "properties": [
+        "kind",
+        "role"
+      ],
+      "required": [
+        "kind",
+        "role"
+      ]
+    },
+    "plugin_lifecycle": {
+      "properties": [],
+      "required": []
+    },
+    "preview_foreach_items": {
+      "properties": [
+        "config",
+        "exclude",
+        "extensions",
+        "glob",
+        "item_source",
+        "items",
+        "limit",
+        "max_items",
+        "project",
+        "repo_path",
+        "scan_mode",
+        "scan_path",
+        "text"
+      ],
+      "required": []
+    },
+    "preview_launch": {
+      "properties": [
+        "project",
+        "repo_path",
+        "task_md"
+      ],
+      "required": []
+    },
+    "project_activity": {
+      "properties": [
+        "limit",
+        "project"
+      ],
+      "required": []
+    },
+    "prune_snapshots": {
+      "properties": [
+        "commit_message",
+        "dry_run",
+        "keep_last",
+        "project",
+        "transaction_id"
+      ],
+      "required": []
+    },
+    "read_artifact": {
+      "properties": [
+        "max_bytes",
+        "path"
+      ],
+      "required": [
+        "path"
+      ]
+    },
+    "read_artifact_range": {
+      "properties": [
+        "length",
+        "offset",
+        "path"
+      ],
+      "required": [
+        "path"
+      ]
+    },
+    "read_orchestrator_file": {
+      "properties": [
+        "path",
+        "rel_path"
+      ],
+      "required": []
+    },
+    "read_staged": {
+      "properties": [
+        "repo_path",
+        "slice_id"
+      ],
+      "required": [
+        "slice_id"
+      ]
+    },
+    "read_widget": {
+      "properties": [
+        "filename"
+      ],
+      "required": [
+        "filename"
+      ]
+    },
+    "recent_runs": {
+      "properties": [
+        "limit"
+      ],
+      "required": []
+    },
+    "reload_plugin_pack": {
+      "properties": [],
+      "required": []
+    },
+    "reload_plugins": {
+      "properties": [
+        "dry_run"
+      ],
+      "required": []
+    },
+    "remove_node": {
+      "properties": [
+        "node_id",
+        "project"
+      ],
+      "required": [
+        "node_id"
+      ]
+    },
+    "rename_template": {
+      "properties": [
+        "new_name",
+        "old_name"
+      ],
+      "required": [
+        "new_name",
+        "old_name"
+      ]
+    },
+    "rerun_from_node": {
+      "properties": [
+        "node_id",
+        "project",
+        "run_id"
+      ],
+      "required": [
+        "node_id",
+        "run_id"
+      ]
+    },
+    "restore_graph_snapshot": {
+      "properties": [
+        "confirm",
+        "project",
+        "snapshot_id"
+      ],
+      "required": [
+        "confirm",
+        "snapshot_id"
+      ]
+    },
+    "resume_run": {
+      "properties": [
+        "dry_run",
+        "run_id"
+      ],
+      "required": [
+        "run_id"
+      ]
+    },
+    "run_cost": {
+      "properties": [
+        "run_id"
+      ],
+      "required": [
+        "run_id"
+      ]
+    },
+    "run_diff_summary": {
+      "properties": [
+        "run_id"
+      ],
+      "required": [
+        "run_id"
+      ]
+    },
+    "run_logs": {
+      "properties": [
+        "node_id",
+        "run_id"
+      ],
+      "required": [
+        "run_id"
+      ]
+    },
+    "save_graph_layout": {
+      "properties": [
+        "commit_message",
+        "dry_run",
+        "edges",
+        "nodes",
+        "project",
+        "transaction_id"
+      ],
+      "required": []
+    },
+    "save_project_as_template": {
+      "properties": [
+        "description",
+        "display_name",
+        "name",
+        "project"
+      ],
+      "required": [
+        "name"
+      ]
+    },
+    "scaffold_plugin": {
+      "properties": [
+        "class_name",
+        "commit_message",
+        "create_widget",
+        "dry_run",
+        "kind",
+        "role",
+        "transaction_id"
+      ],
+      "required": [
+        "kind",
+        "role"
+      ]
+    },
+    "set_active_project": {
+      "properties": [
+        "project"
+      ],
+      "required": [
+        "project"
+      ]
+    },
+    "set_file_output": {
+      "properties": [
+        "node_id",
+        "output_path",
+        "project",
+        "title"
+      ],
+      "required": [
+        "output_path"
+      ]
+    },
+    "set_plugin_constant": {
+      "properties": [
+        "dry_run",
+        "key",
+        "kind",
+        "role",
+        "value"
+      ],
+      "required": [
+        "key",
+        "kind",
+        "role",
+        "value"
+      ]
+    },
+    "set_scan_target": {
+      "properties": [
+        "label",
+        "node_id",
+        "project",
+        "scan_mode",
+        "scan_path"
+      ],
+      "required": [
+        "scan_path"
+      ]
+    },
+    "snapshot_diff": {
+      "properties": [
+        "left_id",
+        "project",
+        "right_id"
+      ],
+      "required": [
+        "left_id",
+        "right_id"
+      ]
+    },
+    "start_protocol": {
+      "properties": [
+        "include_system_health",
+        "project"
+      ],
+      "required": []
+    },
+    "start_watchdog": {
+      "properties": [
+        "confirm"
+      ],
+      "required": [
+        "confirm"
+      ]
+    },
+    "stop_orphan_watchdogs": {
+      "properties": [
+        "dry_run"
+      ],
+      "required": []
+    },
+    "stop_watchdog": {
+      "properties": [
+        "confirm"
+      ],
+      "required": [
+        "confirm"
+      ]
+    },
+    "stream_run": {
+      "properties": [
+        "run_id"
+      ],
+      "required": [
+        "run_id"
+      ]
+    },
+    "system_health": {
+      "properties": [
+        "dashboard_url",
+        "gemma_url",
+        "local_5060_url"
+      ],
+      "required": []
+    },
+    "tag_snapshot": {
+      "properties": [
+        "commit_message",
+        "dry_run",
+        "project",
+        "snapshot_id",
+        "tag",
+        "transaction_id"
+      ],
+      "required": [
+        "snapshot_id",
+        "tag"
+      ]
+    },
+    "tail_artifact": {
+      "properties": [
+        "lines",
+        "path"
+      ],
+      "required": [
+        "path"
+      ]
+    },
+    "template_diff": {
+      "properties": [
+        "left",
+        "right"
+      ],
+      "required": [
+        "left",
+        "right"
+      ]
+    },
+    "template_parameters": {
+      "properties": [
+        "name"
+      ],
+      "required": [
+        "name"
+      ]
+    },
+    "template_preview": {
+      "properties": [
+        "name"
+      ],
+      "required": [
+        "name"
+      ]
+    },
+    "test_plugin": {
+      "properties": [],
+      "required": []
+    },
+    "trigger_history": {
+      "properties": [
+        "limit",
+        "project"
+      ],
+      "required": []
+    },
+    "uninstall_triggers": {
+      "properties": [
+        "dry_run",
+        "project"
+      ],
+      "required": []
+    },
+    "update_edge": {
+      "properties": [
+        "merge_policy",
+        "metadata",
+        "metadata_patch",
+        "new_source",
+        "new_target",
+        "new_when_target",
+        "project",
+        "required",
+        "source",
+        "target",
+        "transform",
+        "when_target"
+      ],
+      "required": [
+        "source",
+        "target"
+      ]
+    },
+    "update_node": {
+      "properties": [
+        "color",
+        "config",
+        "group",
+        "icon",
+        "id",
+        "kind",
+        "metadata",
+        "new_id",
+        "node_id",
+        "position",
+        "project",
+        "role",
+        "ui",
+        "x",
+        "y"
+      ],
+      "required": [
+        "node_id"
+      ]
+    },
+    "update_node_config": {
+      "properties": [
+        "config_patch",
+        "node_id",
+        "project",
+        "replace"
+      ],
+      "required": [
+        "config_patch",
+        "node_id"
+      ]
+    },
+    "update_node_metadata": {
+      "properties": [
+        "metadata_patch",
+        "node_id",
+        "project",
+        "replace"
+      ],
+      "required": [
+        "metadata_patch",
+        "node_id"
+      ]
+    },
+    "update_node_ui": {
+      "properties": [
+        "color",
+        "group",
+        "icon",
+        "node_id",
+        "position",
+        "project",
+        "x",
+        "y"
+      ],
+      "required": [
+        "node_id"
+      ]
+    },
+    "update_project_settings": {
+      "properties": [
+        "beacon_config",
+        "budget",
+        "description",
+        "display_name",
+        "extensions",
+        "handoff_config",
+        "metadata",
+        "metadata_patch",
+        "project",
+        "triggers"
+      ],
+      "required": []
+    },
+    "validate_graph": {
+      "properties": [
+        "project"
+      ],
+      "required": []
+    },
+    "validate_node": {
+      "properties": [
+        "node_id",
+        "project"
+      ],
+      "required": [
+        "node_id"
+      ]
+    },
+    "validate_plugin": {
+      "properties": [],
+      "required": []
+    },
+    "validate_plugin_pack": {
+      "properties": [],
+      "required": []
+    },
+    "validate_work_order": {
+      "properties": [
+        "slice_id",
+        "work_orders_dir"
+      ],
+      "required": [
+        "slice_id",
+        "work_orders_dir"
+      ]
+    },
+    "watchdog_check": {
+      "properties": [],
+      "required": []
+    },
+    "watchdog_journal": {
+      "properties": [
+        "lines"
+      ],
+      "required": []
+    },
+    "watchdog_status": {
+      "properties": [],
+      "required": []
+    },
+    "watchdog_unit_status": {
+      "properties": [],
+      "required": []
+    },
+    "write_orchestrator_file": {
+      "properties": [
+        "commit_message",
+        "dry_run",
+        "path",
+        "rel_path",
+        "source",
+        "transaction_id"
+      ],
+      "required": [
+        "source"
+      ]
+    },
+    "write_plugin_source": {
+      "properties": [
+        "allow_paid_endpoint",
+        "commit_message",
+        "dry_run",
+        "kind",
+        "role",
+        "source",
+        "transaction_id"
+      ],
+      "required": [
+        "kind",
+        "role",
+        "source"
+      ]
+    }
+  }
+}

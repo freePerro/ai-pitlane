@@ -1,0 +1,19 @@
+[Unit]
+Description=ai-pitlane — poll GitHub issues every two minutes
+Documentation=file://%h/Desktop/ai-pitlane/plans/0002-what-starts-and-finishes-work.md
+
+[Timer]
+OnCalendar=*:0/2
+Unit=ai-pitlane-poll-issues.service
+
+# Slower than the drain timer on purpose. Issues are filed by people, and
+# polling the API every minute buys nothing but rate limit. The watchdog
+# used 120s for the same reason; this keeps that behaviour.
+
+# See the drain timer for why this matters: it catches up a poll missed
+# while the machine was off, which is the whole reason a timer replaces a
+# daemon here. Only has an effect with OnCalendar=.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,1013 @@
+{
+  "schema_version": 1,
+  "project": {
+    "name": "cgr-redirect",
+    "display_name": "Contract-Guarded Refactor \u2014 S5b (Redirect: contract origin file)",
+    "description": "S5b is the *Contract* half of the Move that S5a started. apply_redirect rewrites the source file by AST-deleting named top-level definitions and prepending the import line(s) that pull them back from the new module \u2014 preserving the file's public surface. No hardcoded slice_id: every node pulls slice_id, task_md_path and repo_path through ${...} templates resolved at runtime from wo_picker.",
+    "metadata": {
+      "pattern": "ast-input-filter + consensus + contract-guard + redirect",
+      "topology": "scan -> enumerate -> inject -> fan-out 2 -> vote -> contract -> finalize",
+      "first_smoke_slice": "cq-s5b-redirect-smoke"
+    },
+    "beacon_config": {},
+    "handoff_config": {
+      "output_mode": "both",
+      "required_handoff_mode": "hardfail"
+    }
+  },
+  "budget": {
+    "daily_usd_cap": 0.0,
+    "mode": "hard",
+    "enforcers": [
+      {
+        "kind": "litellm",
+        "config": {
+          "daily_usd_cap": 0.0,
+          "mode": "hard"
+        }
+      },
+      {
+        "kind": "claude_counter",
+        "config": {
+          "max_dispatches_per_day": 0
+        }
+      }
+    ],
+    "extensions": {}
+  },
+  "nodes": [
+    {
+      "id": "sup_1",
+      "role": "supervisor",
+      "kind": "deterministic_python",
+      "config": {},
+      "ui": {
+        "position": {
+          "x": 60.0,
+          "y": 320.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "control"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "scan_workorders",
+      "role": "scanner",
+      "kind": "scan_target",
+      "config": {
+        "label": "Work-orders directory",
+        "scan_mode": "directory",
+        "scan_path": "~/Desktop/ai-pitlane/ai-queue/work-orders"
+      },
+      "ui": {
+        "position": {
+          "x": 60.0,
+          "y": 180.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "control"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "wo_picker",
+      "role": "primitive",
+      "kind": "work_order_picker",
+      "config": {
+        "work_orders_dir": "~/Desktop/ai-pitlane/ai-queue/work-orders",
+        "repo_path": "~/Desktop/ai-pitlane"
+      },
+      "ui": {
+        "position": {
+          "x": 240.0,
+          "y": 180.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "control"
+      },
+      "metadata": {
+        "description": "Picks an eligible WO. Emits slice_id, task_md_path, repo_path which downstream nodes pull via ${...} templates."
+      }
+    },
+    {
+      "id": "scan_helpers",
+      "role": "scanner",
+      "kind": "python_helpers",
+      "config": {
+        "source_path": "~/Desktop/tgd-orchestrator/orchestrator/mcp_server.py",
+        "public_names_from_dict": "TOOLS",
+        "exclude_dunder": true,
+        "extra_excluded": [
+          "main"
+        ]
+      },
+      "ui": {
+        "position": {
+          "x": 440.0,
+          "y": 180.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "input_filter"
+      },
+      "metadata": {
+        "description": "AST-walks mcp_server.py to enumerate the same 49 helpers S5a moved out. Grounds the implementer in the names + bodies they're being asked to redirect."
+      }
+    },
+    {
+      "id": "inject_context",
+      "role": "primitive",
+      "kind": "inject_context",
+      "config": {
+        "task_md_path": "${task_md_path}",
+        "max_lines_per_finding": 200,
+        "max_total_chars": 200000
+      },
+      "ui": {
+        "position": {
+          "x": 640.0,
+          "y": 180.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "input_filter"
+      },
+      "metadata": {
+        "description": "Splices the helpers' verbatim source into the WO body as a context_window block \u2014 required for the redirect_only protocol's applies_when gate."
+      }
+    },
+    {
+      "id": "prompt_3090",
+      "role": "primitive",
+      "kind": "prompt_compose",
+      "config": {
+        "protocol_id": "redirect_only",
+        "task_md_path": "${task_md_path}"
+      },
+      "ui": {
+        "position": {
+          "x": 840.0,
+          "y": 80.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "implement"
+      },
+      "metadata": {
+        "description": "Sender: composes a redirect_only-constrained system prompt. Tells the model to emit ONLY ## Redirect with delete: + add_import: lines."
+      }
+    },
+    {
+      "id": "prompt_5060",
+      "role": "primitive",
+      "kind": "prompt_compose",
+      "config": {
+        "protocol_id": "redirect_only",
+        "task_md_path": "${task_md_path}"
+      },
+      "ui": {
+        "position": {
+          "x": 840.0,
+          "y": 380.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "implement"
+      },
+      "metadata": {
+        "description": "Sender for the 5060 implementer."
+      }
+    },
+    {
+      "id": "impl_3090",
+      "role": "implementer",
+      "kind": "gemma_staging",
+      "config": {
+        "task_md_path": "${task_md_path}",
+        "beacon_state": {
+          "repo_path": "~/Desktop/ai-pitlane",
+          "slice_id": "${slice_id}__3090",
+          "task_id": "${slice_id}__3090"
+        },
+        "write_policy": {
+          "mode": "auto",
+          "allowed_paths": [
+            "~/Desktop/ai-pitlane/ai-queue/staged"
+          ]
+        },
+        "vllm_url": "http://127.0.0.1:11440/v1/chat/completions",
+        "model": "gemma-4-26b-a4b",
+        "temperature": 0.2,
+        "max_tokens": 4000,
+        "timeout_s": 600
+      },
+      "ui": {
+        "position": {
+          "x": 1080.0,
+          "y": 80.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "implement"
+      },
+      "metadata": {
+        "description": "Implementer on the 3090 (Gemma 26B-A4B at port 11440). max_tokens 4000 \u2014 Redirect blocks are smaller than Manifest copies."
+      }
+    },
+    {
+      "id": "impl_5060",
+      "role": "implementer",
+      "kind": "gemma_staging",
+      "config": {
+        "task_md_path": "${task_md_path}",
+        "beacon_state": {
+          "repo_path": "~/Desktop/ai-pitlane",
+          "slice_id": "${slice_id}__5060",
+          "task_id": "${slice_id}__5060"
+        },
+        "write_policy": {
+          "mode": "auto",
+          "allowed_paths": [
+            "~/Desktop/ai-pitlane/ai-queue/staged"
+          ]
+        },
+        "vllm_url": "http://127.0.0.1:11441/v1/chat/completions",
+        "model": "local_5060",
+        "temperature": 0.2,
+        "max_tokens": 4000,
+        "timeout_s": 600
+      },
+      "ui": {
+        "position": {
+          "x": 1080.0,
+          "y": 380.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "implement"
+      },
+      "metadata": {
+        "description": "Implementer on the 5060 (local_5060 7.5B at port 11441)."
+      }
+    },
+    {
+      "id": "validator_3090",
+      "role": "primitive",
+      "kind": "response_validator",
+      "config": {
+        "protocol_id": "redirect_only",
+        "audit_dir": "~/Desktop/tgd-orchestrator/ai-queue/gemma_work",
+        "slice_id": "${slice_id}__3090",
+        "task_md_path": "${task_md_path}",
+        "max_retries": 1,
+        "vllm_url": "http://127.0.0.1:11440/v1/chat/completions",
+        "model": "gemma-4-26b-a4b",
+        "retry_timeout_s": 600,
+        "retry_max_tokens": 4000
+      },
+      "ui": {
+        "position": {
+          "x": 1080.0,
+          "y": 180.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "implement"
+      },
+      "metadata": {
+        "description": "Catcher: validates 3090's audit tape against redirect_only protocol."
+      }
+    },
+    {
+      "id": "validator_5060",
+      "role": "primitive",
+      "kind": "response_validator",
+      "config": {
+        "protocol_id": "redirect_only",
+        "audit_dir": "~/Desktop/tgd-orchestrator/ai-queue/gemma_work",
+        "slice_id": "${slice_id}__5060",
+        "task_md_path": "${task_md_path}",
+        "max_retries": 1,
+        "vllm_url": "http://127.0.0.1:11441/v1/chat/completions",
+        "model": "local_5060",
+        "retry_timeout_s": 600,
+        "retry_max_tokens": 4000
+      },
+      "ui": {
+        "position": {
+          "x": 1080.0,
+          "y": 280.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "implement"
+      },
+      "metadata": {
+        "description": "Catcher for the 5060 implementer."
+      }
+    },
+    {
+      "id": "apply_redirect_3090",
+      "role": "primitive",
+      "kind": "apply_redirect",
+      "config": {
+        "audit_dir": "~/Desktop/tgd-orchestrator/ai-queue/gemma_work",
+        "staging_root": "~/Desktop/ai-pitlane/ai-queue/staged",
+        "repo_path": "~/Desktop/tgd-orchestrator",
+        "slice_id": "${slice_id}__3090"
+      },
+      "ui": {
+        "position": {
+          "x": 1240.0,
+          "y": 80.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "implement"
+      },
+      "metadata": {
+        "description": "DMA engine: reads 3090's ## Redirect, AST-deletes named top-level defs from mcp_server.py and prepends the add_import line, writing the rewrite to staging."
+      }
+    },
+    {
+      "id": "apply_redirect_5060",
+      "role": "primitive",
+      "kind": "apply_redirect",
+      "config": {
+        "audit_dir": "~/Desktop/tgd-orchestrator/ai-queue/gemma_work",
+        "staging_root": "~/Desktop/ai-pitlane/ai-queue/staged",
+        "repo_path": "~/Desktop/tgd-orchestrator",
+        "slice_id": "${slice_id}__5060"
+      },
+      "ui": {
+        "position": {
+          "x": 1240.0,
+          "y": 380.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "implement"
+      },
+      "metadata": {
+        "description": "DMA engine for the 5060 implementer's audit tape."
+      }
+    },
+    {
+      "id": "to_impl_3090",
+      "role": "primitive",
+      "kind": "to_implementer_result",
+      "config": {},
+      "ui": {
+        "position": {
+          "x": 1300.0,
+          "y": 80.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "implement"
+      },
+      "metadata": {
+        "description": "Adapter: apply_redirect_3090's dict \u2192 ImplementerResult so reviewer gates collect it."
+      }
+    },
+    {
+      "id": "to_impl_5060",
+      "role": "primitive",
+      "kind": "to_implementer_result",
+      "config": {},
+      "ui": {
+        "position": {
+          "x": 1300.0,
+          "y": 380.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "implement"
+      },
+      "metadata": {
+        "description": "Adapter for the 5060 apply_redirect output."
+      }
+    },
+    {
+      "id": "gate_consensus",
+      "role": "reviewer",
+      "kind": "diff_consensus",
+      "config": {
+        "diff_max_bytes": 4000,
+        "reason_max_files": 10,
+        "exclude_paths": [
+          "meta.json"
+        ]
+      },
+      "ui": {
+        "position": {
+          "x": 1320.0,
+          "y": 230.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "gate"
+      },
+      "metadata": {
+        "description": "Voting circuit: byte-diffs impl_3090 vs impl_5060 staged outputs."
+      }
+    },
+    {
+      "id": "gate_contract",
+      "role": "reviewer",
+      "kind": "contract_guard",
+      "config": {
+        "contract_command": [
+          "~/Desktop/tgd-orchestrator/.venv/bin/python",
+          "-m",
+          "orchestrator.dump_mcp_tool_surface"
+        ],
+        "cwd": "~/Desktop/ai-pitlane",
+        "fixture_path": "ai-queue/contracts/mcp_tool_surface.golden.json",
+        "timeout_s": 60,
+        "auto_baseline": false,
+        "diff_max_bytes": 8000
+      },
+      "ui": {
+        "position": {
+          "x": 1560.0,
+          "y": 230.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "gate"
+      },
+      "metadata": {
+        "description": "Overlays the staged rewrite onto a scratch ai-pitlane copy and diffs the MCP tool surface vs golden. The redirect MUST keep the surface identical \u2014 that's what makes it a Contract."
+      }
+    },
+    {
+      "id": "finalizer",
+      "role": "primitive",
+      "kind": "finalizer",
+      "config": {
+        "repo_path": "~/Desktop/tgd-orchestrator",
+        "staging_root": "~/Desktop/ai-pitlane/ai-queue/staged",
+        "cleanup": true
+      },
+      "ui": {
+        "position": {
+          "x": 1720.0,
+          "y": 230.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "gate"
+      },
+      "metadata": {
+        "description": "Lands the staged mcp_server.py rewrite at its real destination once gate_contract accepts. Will exercise files_overwritten path for the first time."
+      }
+    },
+    {
+      "id": "error_summary",
+      "role": "primitive",
+      "kind": "error_summary",
+      "config": {
+        "output_path": "~/Desktop/ai-pitlane/ai-queue/work-orders/_run_summary.md",
+        "title": "CGR-Redirect (S5b) run summary",
+        "include_successes": true
+      },
+      "ui": {
+        "position": {
+          "x": 1740.0,
+          "y": 320.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "report"
+      },
+      "metadata": {
+        "description": "Aggregates every upstream node's outcome into a markdown report."
+      }
+    },
+    {
+      "id": "out_status",
+      "role": "reviewer",
+      "kind": "file_output",
+      "config": {
+        "output_path": "~/Desktop/ai-pitlane/ai-queue/work-orders/_orchestrator_status.md",
+        "title": "CGR-Redirect (S5b) \u2014 orchestrator status"
+      },
+      "ui": {
+        "position": {
+          "x": 1800.0,
+          "y": 180.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "report"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "halt_redo",
+      "role": "halt_detector",
+      "kind": "consecutive_redo",
+      "config": {
+        "work_orders_dir": "~/Desktop/ai-pitlane/ai-queue/work-orders",
+        "threshold": 3,
+        "enabled": true
+      },
+      "ui": {
+        "position": {
+          "x": 1320.0,
+          "y": 380.0
+        },
+        "color": null,
+        "icon": null,
+        "group": "control"
+      },
+      "metadata": {
+        "description": "Halts the run if any WO accumulates >= 3 consecutive redo verdicts in its Manifest log. Closes the smoke-#6 gap where consensus voted redo but the run kept going."
+      }
+    }
+  ],
+  "edges": [
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "sup_1",
+      "to": "wo_picker"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "scan_workorders",
+      "to": "wo_picker"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {
+        "description": "Order: scan after picker selects the WO"
+      },
+      "from": "wo_picker",
+      "to": "scan_helpers"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "scan_helpers",
+      "to": "inject_context"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "Provides task_md_path via templating"
+      },
+      "from": "wo_picker",
+      "to": "inject_context"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "inject_context",
+      "to": "prompt_3090"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "inject_context",
+      "to": "prompt_5060"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "task_md_path templating source"
+      },
+      "from": "wo_picker",
+      "to": "prompt_3090"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "wo_picker",
+      "to": "prompt_5060"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "slice_id + task_md_path templating source"
+      },
+      "from": "wo_picker",
+      "to": "impl_3090"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "wo_picker",
+      "to": "impl_5060"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "system_prompt injection"
+      },
+      "from": "prompt_3090",
+      "to": "impl_3090"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "prompt_5060",
+      "to": "impl_5060"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "inject_context",
+      "to": "impl_3090"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "inject_context",
+      "to": "impl_5060"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "slice_id + task_md_path templating source"
+      },
+      "from": "wo_picker",
+      "to": "validator_3090"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "wo_picker",
+      "to": "validator_5060"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "impl_3090",
+      "to": "validator_3090"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "impl_5060",
+      "to": "validator_5060"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "slice_id templating source"
+      },
+      "from": "wo_picker",
+      "to": "apply_redirect_3090"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "wo_picker",
+      "to": "apply_redirect_5060"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "Apply only after the catcher validates protocol compliance"
+      },
+      "from": "validator_3090",
+      "to": "apply_redirect_3090"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "validator_5060",
+      "to": "apply_redirect_5060"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "Adapter input: dict \u2192 ImplementerResult"
+      },
+      "from": "apply_redirect_3090",
+      "to": "to_impl_3090"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "apply_redirect_5060",
+      "to": "to_impl_5060"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "Voting input A \u2014 staged-output ImplementerResult from apply_redirect_3090"
+      },
+      "from": "to_impl_3090",
+      "to": "gate_consensus"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "Voting input B"
+      },
+      "from": "to_impl_5060",
+      "to": "gate_consensus"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "Short-circuit: contract test only runs if consensus accepts"
+      },
+      "from": "gate_consensus",
+      "to": "gate_contract"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "ImplementerResult source for staged_root overlay"
+      },
+      "from": "to_impl_3090",
+      "to": "gate_contract"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "to_impl_5060",
+      "to": "gate_contract"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "Verdict source: finalizer fires only when verdict == accept"
+      },
+      "from": "gate_contract",
+      "to": "finalizer"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {
+        "description": "files_touched -> staged_root discovery"
+      },
+      "from": "apply_redirect_3090",
+      "to": "finalizer"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "apply_redirect_5060",
+      "to": "finalizer"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "finalizer",
+      "to": "error_summary"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "gate_contract",
+      "to": "out_status"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "scan_helpers",
+      "to": "error_summary"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "inject_context",
+      "to": "error_summary"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "impl_3090",
+      "to": "error_summary"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "validator_3090",
+      "to": "error_summary"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "apply_redirect_3090",
+      "to": "error_summary"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "impl_5060",
+      "to": "error_summary"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "validator_5060",
+      "to": "error_summary"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "apply_redirect_5060",
+      "to": "error_summary"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "gate_consensus",
+      "to": "error_summary"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {},
+      "from": "gate_contract",
+      "to": "error_summary"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {
+        "why": "out_status report should include cascade-detected root causes from error_summary"
+      },
+      "from": "error_summary",
+      "to": "out_status"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {
+        "why": "halt_redo runs after each consensus verdict so it sees fresh redo counts"
+      },
+      "from": "gate_consensus",
+      "to": "halt_redo"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {
+        "why": "halt signal flows into error_summary so the run report records it"
+      },
+      "from": "halt_redo",
+      "to": "error_summary"
+    }
+  ],
+  "triggers": [
+    {
+      "event": "manual",
+      "path": "dashboard-launch",
+      "schedule": null,
+      "metadata": {}
+    }
+  ],
+  "extensions": {}
+}

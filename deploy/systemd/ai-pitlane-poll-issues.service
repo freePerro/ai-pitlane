@@ -1,0 +1,23 @@
+[Unit]
+Description=ai-pitlane — turn open GitHub issues into work-orders
+Documentation=file://%h/Desktop/ai-pitlane/plans/0002-what-starts-and-finishes-work.md
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/Desktop/ai-pitlane
+ExecStart=/usr/bin/env python3 -m orchestrator.poll_issues
+
+# This writes work-orders; it never runs one. Draining them is the drain
+# timer's job, which is why these are two units and not one: issues change
+# on human time and the queue drains on machine time, and a GitHub outage
+# must not stop work that is already queued.
+
+# Type=oneshot disables the start timeout by default (man systemd.service),
+# so state it. gh gets 45s internally; this is the outer bound.
+TimeoutStartSec=300
+
+# Exit codes:
+#   0  polled, or this graph declares no github_issue trigger
+#   1  could not proceed — no project, no graph, no usable queue directory
+#   2  GitHub could not be read (logged out, offline, rate-limited)
+# Code 2 is the one worth a notification: it means the front door is shut.

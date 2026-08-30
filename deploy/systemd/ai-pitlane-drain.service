@@ -1,0 +1,40 @@
+[Unit]
+Description=ai-pitlane — drain one eligible slice from the active project's queue
+Documentation=file://%h/Desktop/ai-pitlane/plans/0002-what-starts-and-finishes-work.md
+
+[Service]
+Type=oneshot
+
+# systemd will not start a second instance of a unit that is already
+# running, so a slow run cannot be raced by the next timer firing. That is
+# single-flight for free, on top of the coordinator lock the run itself
+# takes — belt and braces, because the two protect different things: the
+# lock also excludes a manual run and the dashboard.
+# %h is the user's home, matching infra/systemd/user/orchestrator-watchdog.service.
+# That neighbour hardcodes an interpreter at .venv/bin/python which does not
+# exist in this checkout — `systemd-analyze --user verify` on it says "Command
+# … is not executable: No such file or directory" — so it would fail on the
+# first start. System python3 is what this repo is actually run with.
+WorkingDirectory=%h/Desktop/ai-pitlane
+ExecStart=/usr/bin/env python3 -m orchestrator.drain --require-opt-in
+
+# A backstop, not a timeout for normal work. Agent runs of tens of minutes
+# are routine here, so this is set well above the longest expected run; its
+# job is to stop a genuinely wedged process from holding the unit — and the
+# lock — forever. Lower it and you will start killing healthy work.
+#
+# It must be TimeoutStartSec=, NOT RuntimeMaxSec=. This file said
+# RuntimeMaxSec= first, and `systemd-analyze --user verify` answered:
+#   "RuntimeMaxSec= has no effect in combination with Type=oneshot. Ignoring."
+# So the backstop was a no-op under a comment claiming it was a backstop.
+# man systemd.service on TimeoutStartSec=: "except when Type=oneshot is
+# used, in which case the timeout is disabled by default" — meaning that
+# without this line there is no limit at all. Verified systemd 259.
+TimeoutStartSec=3600
+
+# Exit codes are chosen so only real problems show as failed:
+#   0  nothing to do, lock held, or a slice ran and completed
+#   1  drain could not proceed (no project, no graph, unreadable queue)
+#   2  a slice ran and the run failed
+# "Nothing to do" must stay 0 — a timer firing every minute against an
+# empty queue would otherwise write a failure a minute, forever.

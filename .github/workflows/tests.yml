@@ -1,0 +1,72 @@
+name: tests
+
+# Doug, 2026-08-25, asked what was missing. One answer: 1,312 tests that ran
+# only when somebody typed the command. A suite nothing runs is a suite that
+# is green until the day you look.
+#
+# Deliberately narrow: this installs the project and runs pytest. It does not
+# call any model, reach any vendor, or touch a repository — every test in the
+# suite stubs its subprocesses, and a CI job that needed a credential would
+# be a CI job that could leak one.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A second push supersedes the first: the older answer is not worth the
+  # minutes once it is already stale.
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The floor the project claims, and something current. Claiming
+        # >=3.11 while only ever running 3.14 is a claim nobody checks.
+        python-version: ["3.11", "3.13"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Configure git
+        # Several tests build a real repository in tmp_path and commit to it.
+        # A runner has no identity configured, so those would fail for a
+        # reason that has nothing to do with the code.
+        run: |
+          git config --global user.email "ci@example.invalid"
+          git config --global user.name "CI"
+          git config --global init.defaultBranch main
+
+      - name: Run the suite
+        env:
+          # Point the config stores somewhere disposable. The suite isolates
+          # itself, but a runner should never be one bug away from reading a
+          # real credential path.
+          AI_PITLANE_CONFIG_DIR: ${{ runner.temp }}/ai-pitlane-config
+        run: python -m pytest -q
+
+      - name: Lint
+        # Non-blocking: ruff is not yet clean across the whole tree, and a
+        # gate that is red for reasons nobody is fixing teaches people to
+        # ignore red. Remove continue-on-error once it passes.
+        continue-on-error: true
+        run: python -m ruff check orchestrator

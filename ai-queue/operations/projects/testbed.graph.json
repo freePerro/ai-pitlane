@@ -1,0 +1,356 @@
+{
+  "schema_version": 1,
+  "project": {
+    "name": "testbed",
+    "display_name": "Testbed \u2014 the same loop, against a repo that is not this one",
+    "description": "The autoloop shape, pointed somewhere expendable. A work-order in ~/Desktop/scratch-target/work-orders is picked, a Claude node executes it and commits IN THE TESTBED, static checks judge the result, and the halt classifier labels any failure. Nothing here touches ai-pitlane's own tree, which is the point: a run that goes wrong should not commit into the engine that is running it. Recovery is `git reset --hard origin/main` over there. repo_path reaches every node through beacon_state, and implementer.claude_cli honours it as of 2026-08-25.",
+    "defaults": {
+      "repo_path": "~/Desktop/scratch-target",
+      "work_orders_dir": "~/Desktop/scratch-target/work-orders",
+      "timeout_s": 1200
+    },
+    "validation_config": {
+      "edge_check": "hardfail"
+    }
+  },
+  "budget": {
+    "daily_usd_cap": 5.0,
+    "mode": "hard",
+    "enforcers": [
+      {
+        "kind": "daily_spend",
+        "config": {
+          "max_usd_per_day": 5.0
+        }
+      }
+    ]
+  },
+  "nodes": [
+    {
+      "id": "sup",
+      "role": "supervisor",
+      "kind": "deterministic_python",
+      "config": {},
+      "ui": {
+        "position": {
+          "x": 40,
+          "y": 200
+        }
+      },
+      "metadata": {
+        "why": "Classifies loop health before anything is dispatched."
+      }
+    },
+    {
+      "id": "pick",
+      "role": "primitive",
+      "kind": "work_order_picker",
+      "config": {},
+      "ui": {
+        "position": {
+          "x": 260,
+          "y": 200
+        }
+      },
+      "metadata": {
+        "why": "Oldest pending work-order whose depends_on are satisfied. Flips it to in_progress and grounds the handoff. Emits slice_id / task_md_path, which downstream nodes inherit by connection rather than by hand."
+      }
+    },
+    {
+      "id": "impl",
+      "role": "implementer",
+      "kind": "claude_cli",
+      "config": {
+        "max_commits": 1,
+        "session_mode": "stateless",
+        "prompt_template": "You are working in this repository. Read CLAUDE.md first \u2014 it is the working agreement for this repo.\n\nExecute the work-order at ${task_md_path}. It names its own acceptance criteria, its files_in, and what is out of scope; treat all three as binding.\n\nThen:\n1. Run `python3 -m pytest` and paste the result. It must pass.\n2. Make exactly ONE commit containing the whole change. Do not use --no-verify.\n\nIf the work-order cannot be completed as written, do not work around it: make no commit, and say plainly what stopped you.",
+        "instructions": "You are the implementer node of an orchestrator graph. Stay inside this repository \u2014 never edit files outside it. One work-order, one commit."
+      },
+      "ui": {
+        "position": {
+          "x": 480,
+          "y": 200
+        }
+      },
+      "metadata": {
+        "why": "Executes the picked slice in the TESTBED, not here. repo_path comes from project defaults via beacon_state; the node refuses to run if it is not a git working tree, so a misconfigured graph costs nothing rather than committing in the wrong place. stateless because each work-order is unrelated to the last \u2014 flip session_mode to continue for a node that works one area repeatedly."
+      }
+    },
+    {
+      "id": "checks",
+      "role": "primitive",
+      "kind": "python_script",
+      "config": {
+        "code": "# The gate: does the target repo's suite still pass after the commit?\n# repo_path arrives by edge from the picker rather than being hardcoded,\n# so this node moves with the project instead of pinning one path.\nimport subprocess\n\nrepo = inputs[\"pick\"][\"repo_path\"]\nproc = subprocess.run(\n    [\"python3\", \"-m\", \"pytest\", \"-q\"],\n    cwd=repo, capture_output=True, text=True, timeout=600,\n)\ntail = (proc.stdout or proc.stderr or \"\").strip()[-1500:]\n# `ok` is the word graph_runtime reads to mark a node failed, so a red\n# suite fails the run instead of being a passing node with sad text in it.\nresult = {\"ok\": proc.returncode == 0, \"returncode\": proc.returncode,\n          \"suite_tail\": tail}\n",
+        "timeout_s": 900
+      },
+      "ui": {
+        "position": {
+          "x": 700,
+          "y": 200
+        }
+      },
+      "metadata": {
+        "why": "reviewer.static_checks cannot judge this: it validates a STAGING directory, and a committing node never creates one \u2014 the live run on 2026-08-25 returned 'no upstream dict with slice_id+repo_path found'. The testbed's own 24-test suite is the honest gate, so this runs it in the target repo and reports ok=false when it is red, which is what graph_runtime reads to fail a node."
+      }
+    },
+    {
+      "id": "halt",
+      "role": "halt_detector",
+      "kind": "classifier",
+      "config": {},
+      "ui": {
+        "position": {
+          "x": 920,
+          "y": 200
+        }
+      },
+      "metadata": {
+        "why": "Turns a stuck run into {category, severity, retryable}. Returns None on a healthy run, so a green pass produces no halt."
+      }
+    },
+    {
+      "id": "report",
+      "role": "reviewer",
+      "kind": "file_output",
+      "config": {
+        "output_path": "${workspace}/ai-queue/orchestrator_status/testbed_result.md",
+        "title": "Testbed \u2014 last run"
+      },
+      "ui": {
+        "position": {
+          "x": 1140,
+          "y": 200
+        }
+      },
+      "metadata": {
+        "why": "The thing Doug reads when he comes back. One file, always written, whether the run was green or halted."
+      }
+    },
+    {
+      "id": "push",
+      "role": "primitive",
+      "kind": "git_push",
+      "config": {
+        "branch": "${slice_id}",
+        "remote": "origin"
+      },
+      "ui": {
+        "position": {
+          "x": 1180,
+          "y": 200
+        }
+      },
+      "metadata": {
+        "why": "Puts the commit on a branch of its own \u2014 HEAD:refs/heads/<slice_id>, which touches no local branch and never force-pushes. Refuses main unless told otherwise."
+      }
+    },
+    {
+      "id": "pr",
+      "role": "primitive",
+      "kind": "github_pr",
+      "config": {
+        "title": "${slice_id}",
+        "draft": true
+      },
+      "ui": {
+        "position": {
+          "x": 1400,
+          "y": 200
+        }
+      },
+      "metadata": {
+        "why": "Asks for the work to be reviewed. Opens a draft PR and never merges \u2014 merging stays a human decision, which is why the loop ends here and not one step further."
+      }
+    },
+    {
+      "id": "report_issue",
+      "role": "primitive",
+      "kind": "github_issue_report",
+      "config": {},
+      "ui": {
+        "position": {
+          "x": 1620,
+          "y": 200
+        }
+      },
+      "metadata": {
+        "why": "Answers where the request was made. A halt used to write a markdown file you had to know to go and read; GitHub already notifies whoever filed the issue."
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "sup",
+      "to": "pick",
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {}
+    },
+    {
+      "from": "pick",
+      "to": "impl",
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {}
+    },
+    {
+      "from": "impl",
+      "to": "checks",
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {}
+    },
+    {
+      "from": "pick",
+      "to": "checks",
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {
+        "why": "carries repo_path to the suite gate"
+      }
+    },
+    {
+      "from": "checks",
+      "to": "halt",
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {}
+    },
+    {
+      "from": "halt",
+      "to": "report",
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {}
+    },
+    {
+      "from": "checks",
+      "to": "report",
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {}
+    },
+    {
+      "from": "checks",
+      "to": "push",
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {
+        "why": "only push a run whose suite went green"
+      }
+    },
+    {
+      "from": "pick",
+      "to": "push",
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {
+        "why": "carries slice_id and repo_path to the push"
+      }
+    },
+    {
+      "from": "push",
+      "to": "pr",
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {
+        "why": "the branch to open a pull request for"
+      }
+    },
+    {
+      "from": "pick",
+      "to": "pr",
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {
+        "why": "carries slice_id and the work-order path into the PR body"
+      }
+    },
+    {
+      "from": "pr",
+      "to": "report_issue",
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {
+        "why": "the pull request to link in the comment"
+      }
+    },
+    {
+      "from": "pick",
+      "to": "report_issue",
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {
+        "why": "carries the issue number from the work-order"
+      }
+    },
+    {
+      "from": "halt",
+      "to": "report_issue",
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {
+        "why": "so a halt is reported, not just a success"
+      }
+    }
+  ],
+  "triggers": [
+    {
+      "event": "path_modified",
+      "path": "~/Desktop/scratch-target/work-orders",
+      "schedule": null,
+      "metadata": {
+        "why": "The drop, in the testbed's own queue. Watching a path outside this repo is what makes the target repo a first-class idea rather than a launch-time override."
+      }
+    },
+    {
+      "event": "manual",
+      "path": null,
+      "schedule": null,
+      "metadata": {
+        "why": "So it can also be launched from the dashboard without touching the queue."
+      }
+    },
+    {
+      "event": "github_issue",
+      "path": null,
+      "schedule": null,
+      "metadata": {
+        "repo": "",
+        "label": "",
+        "interval_s": 30,
+        "why": "repo is blank on purpose: issues are read from the project's repo_path checkout, so this file never names the repository. File an issue and it becomes a work-order in the queue the file-watch already watches \u2014 so an issue and a dropped file take the same path through the system."
+      }
+    }
+  ],
+  "extensions": {}
+}

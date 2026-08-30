@@ -1,0 +1,1568 @@
+{
+  "schema_version": 1,
+  "project": {
+    "name": "gdx-dispatch",
+    "display_name": "GDX Dispatch \u2014 work-order loop (stops at draft PR)",
+    "description": "The autoloop shape pointed at ~/github_gdx_dispatch/gdx_dispatch. A pending work-order in ai-queue/work-orders is picked, a Claude node reads CLAUDE.md and executes it as ONE commit, the docker-app pytest suite gates the result, git_push lands the commit on a per-slice branch (never main), github_pr opens a DRAFT. Merge is deliberately absent: main is merge-protected and --admin merges are Doug\u2019s, via /gdxship. Budgets ship at zero \u2014 raise claude_counter.max_dispatches_per_day to arm the loop.",
+    "metadata": {
+      "target": "gdx_dispatch",
+      "created": "2026-08-26"
+    },
+    "beacon_config": {},
+    "handoff_config": {},
+    "validation_config": {},
+    "defaults": {
+      "repo_path": "~/github_gdx_dispatch/gdx-pitlane",
+      "work_orders_dir": "~/github_gdx_dispatch/gdx_dispatch/ai-queue/work-orders",
+      "timeout_s": 2400
+    }
+  },
+  "budget": {
+    "daily_usd_cap": 0.0,
+    "mode": "hard",
+    "enforcers": [
+      {
+        "kind": "litellm",
+        "config": {
+          "daily_usd_cap": 0.0,
+          "mode": "hard"
+        }
+      },
+      {
+        "kind": "claude_counter",
+        "config": {
+          "max_dispatches_per_day": 16,
+          "watched_kinds": [
+            "claude_cli",
+            "cli_review"
+          ]
+        }
+      },
+      {
+        "kind": "daily_spend",
+        "config": {
+          "max_usd_per_day": 90.0
+        }
+      }
+    ],
+    "extensions": {}
+  },
+  "nodes": [
+    {
+      "id": "sup",
+      "role": "supervisor",
+      "kind": "deterministic_python",
+      "config": {},
+      "ui": {
+        "position": {
+          "x": 40.0,
+          "y": 240.0
+        },
+        "color": null,
+        "icon": null,
+        "group": null
+      },
+      "metadata": {
+        "why": "Classifies loop health before anything is dispatched."
+      }
+    },
+    {
+      "id": "sync",
+      "role": "primitive",
+      "kind": "python_script",
+      "config": {
+        "code": "# Prepare the loop's dedicated clone before anything reads it. This node\n# exists because two recorded failure classes start with a dirty or stale\n# tree: working-tree collision (the loop used to point at Doug's LIVE\n# checkout \u2014 an implementer would commit on his feature branch and sweep\n# 45 uncommitted files into its PR) and stale-base (container-drift's\n# build-time analog: work implemented against code origin has moved past).\n# ok=False blocks the whole run via the required edge into pick.\nimport subprocess\n\nrepo = (config or {}).get(\"repo_path\")\n\n\ndef git(*args, timeout=60):\n    return subprocess.run([\"git\", \"-C\", repo, *args],\n                          capture_output=True, text=True, timeout=timeout)\n\n\nif not repo:\n    result = {\"ok\": False, \"reason\": \"sync: no repo_path in config/defaults\"}\nelse:\n    fetch = git(\"fetch\", \"origin\", timeout=120)\n    if fetch.returncode != 0:\n        result = {\"ok\": False,\n                  \"reason\": f\"sync: git fetch failed: {fetch.stderr.strip()[:300]}\"}\n    else:\n        porcelain = git(\"status\", \"--porcelain\").stdout.splitlines()\n        tracked_dirty = [l for l in porcelain if not l.startswith(\"??\")]\n        untracked = [l[3:] for l in porcelain if l.startswith(\"??\")]\n        if tracked_dirty:\n            # Never reset over modifications we did not make \u2014 report and stop.\n            result = {\"ok\": False, \"reason\":\n                      \"sync: clone has tracked changes (a previous run left \"\n                      f\"droppings?): {tracked_dirty[:10]}\"}\n        else:\n            git(\"checkout\", \"-q\", \"main\")\n            reset = git(\"reset\", \"--hard\", \"origin/main\")\n            if reset.returncode != 0:\n                result = {\"ok\": False,\n                          \"reason\": f\"sync: reset failed: {reset.stderr.strip()[:300]}\"}\n            else:\n                base = git(\"rev-parse\", \"HEAD\").stdout.strip()\n                # Record the PRIMARY checkout's HEAD so the tripwire node can\n                # prove nothing committed there during this run (2026-08-27:\n                # an implementer committed on Doug's open branch).\n                primary = (config or {}).get(\"primary_repo\")\n                primary_head = subprocess.run(\n                    [\"git\", \"-C\", primary, \"rev-parse\", \"HEAD\"], capture_output=True,\n                    text=True, timeout=30).stdout.strip() if primary else \"\"\n                primary_branch = subprocess.run(\n                    [\"git\", \"-C\", primary, \"branch\", \"--show-current\"], capture_output=True,\n                    text=True, timeout=30).stdout.strip() if primary else \"\"\n                result = {\"ok\": True, \"base_sha\": base,\n                          \"primary_repo\": primary, \"primary_head\": primary_head,\n                          \"primary_branch\": primary_branch,\n                          # untracked leftovers are reported, never deleted \u2014\n                          # deleting is destructive and this node has no mandate\n                          \"untracked_leftovers\": untracked[:20]}\n",
+        "timeout_s": 180,
+        "repo_path": "~/github_gdx_dispatch/gdx-pitlane",
+        "primary_repo": "~/github_gdx_dispatch/gdx_dispatch"
+      },
+      "ui": {
+        "position": {
+          "x": 250.0,
+          "y": 240.0
+        },
+        "color": null,
+        "icon": null,
+        "group": null
+      },
+      "metadata": {
+        "why": "Failure classes it kills (both recorded): working-tree collision (the loop used to point at Doug's live checkout \u2014 an implementer would commit on his feature branch and sweep his uncommitted work into a slice PR) and stale-base (container-drift's build-time analog). Fetch, refuse a dirty clone, hard-reset to origin/main. Untracked leftovers are reported, never deleted."
+      }
+    },
+    {
+      "id": "pick",
+      "role": "primitive",
+      "kind": "work_order_picker",
+      "config": {},
+      "ui": {
+        "position": {
+          "x": 460.0,
+          "y": 240.0
+        },
+        "color": null,
+        "icon": null,
+        "group": null
+      },
+      "metadata": {
+        "why": "Takes the eligible work-order (priority, then filename) from ai-queue/work-orders, flips it in_progress, grounds files_in, emits slice_id/task_md_path/repo_path."
+      }
+    },
+    {
+      "id": "have_work",
+      "role": "primitive",
+      "kind": "python_script",
+      "config": {
+        "code": "# An empty queue must cost nothing. Learned on the first real run\n# (2026-08-27, graph-20260827T025352704058Z): the path watch fired on a DRAFT\n# work-order, the picker correctly reported {\"ok\": True, \"skipped\": True,\n# \"reason\": \"no eligible work-order\"} \u2014 and the implementer ran anyway,\n# because a skipped pick was a *successful* node and the required edge into\n# impl only stopped on failure. Claude wandered for 52s with no task and the\n# budget lost $1.14 and one of four dispatches.\n#\n# Since 2026-08-28 (ai-pitlane 5aa3759) the RUNTIME handles that: a pick that\n# returns skipped=True declines every node behind it on a required edge, so\n# this node never runs on an empty queue and the run ends `complete` with\n# everything downstream marked \"skipped: upstream pick declined\". (The\n# interim fix \u2014 this node returning ok=False on a required edge \u2014 made\n# every idle wake a FAILED run with a medium halt signal.)\n#\n# What is left for this node: the picker returned a real hand-off, so\n# slice_id and task_md_path must both be present. A pick that says it\n# succeeded and carries neither is a broken hand-off, and that IS a failure.\npick = inputs.get(\"pick\") or {}\nslice_id = pick.get(\"slice_id\")\ntask_md = pick.get(\"task_md_path\")\nif not slice_id or not task_md:\n    result = {\"ok\": False,\n              \"reason\": \"picker reported success without slice_id/task_md_path\",\n              \"pick\": {k: pick.get(k) for k in (\"ok\", \"skipped\", \"reason\", \"slice_id\", \"task_md_path\")}}\nelse:\n    result = {\"ok\": True, \"slice_id\": slice_id, \"task_md_path\": task_md}\n",
+        "timeout_s": 30
+      },
+      "ui": {
+        "position": {
+          "x": 460.0,
+          "y": 400.0
+        },
+        "color": null,
+        "icon": null,
+        "group": null
+      },
+      "metadata": {
+        "why": "Contract check on the picker's hand-off: slice_id and task_md_path must both be present. An EMPTY queue never reaches this node \u2014 since 2026-08-28 the runtime declines everything behind a skipped pick on required edges (no dispatch, no money, run complete). Before that this node returned ok=False to stop the dispatch, which made every idle wake a failed run."
+      }
+    },
+    {
+      "id": "route",
+      "role": "primitive",
+      "kind": "frontmatter_router",
+      "config": {
+        "field": "frontmatter.slice_type"
+      },
+      "ui": {
+        "position": {
+          "x": 460.0,
+          "y": 560.0
+        },
+        "color": null,
+        "icon": null,
+        "group": null
+      },
+      "metadata": {
+        "why": "Emits the work-order's slice_type as a plain string; edges carrying when_target fire only when it matches. This is what makes one graph hold five lanes instead of five graphs. No default on purpose: an unknown or missing slice_type stops the run BEFORE any paid dispatch."
+      }
+    },
+    {
+      "id": "lane_prep",
+      "role": "primitive",
+      "kind": "python_script",
+      "config": {
+        "code": "# Writes the LANE's standing instructions where the implementer will read\n# them at dispatch (claude_cli.instructions_file is read per run, so this is\n# how one implementer node gets five sets of rules without five nodes).\n# Why lanes: every slice used to pay the full 13-minute backend suite and two\n# AI reviews whatever it touched. Anthropic's guidance is blunt that bloated\n# instructions get ignored, so each lane gets ONLY the rules for its tier \u2014\n# the rest of CLAUDE.md still loads underneath.\nimport os\n\npick = inputs.get(\"pick\") or {}\nlane = inputs.get(\"route\")\nif isinstance(lane, dict):\n    lane = lane.get(\"result\") or lane.get(\"target\")\nlane = str(lane or \"\").strip().lower()\nrepo = pick.get(\"repo_path\")\n\nLANES = {\n \"backend\": \"\"\"LANE: backend (routers/, services/, core/, tasks/).\n- Every create/update/delete mutation calls log_audit_event (or log_audit_event_sync / audit_or_rollback). A mutation route without one is incomplete.\n- Soft-delete only where the table carries deleted_at. Money mutations record the acting user; never an anonymous or system-default identity.\n- A new endpoint needs a named consumer; if the work-order names none, say so instead of inventing one.\n- Prefer services/ for logic; routers stay thin. Match the neighbouring router's patterns (Depends, response models, error shapes).\n- Tests: pytest under gdx_dispatch/tests, no mocks of the transport for behaviour you claim to prove.\"\"\",\n \"migration\": \"\"\"LANE: migration (gdx_dispatch/migrations/versions/).\n- The migration MUST run on BOTH SQLite and Postgres. No Postgres-only DDL without a dialect branch; use batch_alter_table for SQLite-unsafe ops.\n- Escape literal % as %%. Set down_revision correctly; provide a real downgrade().\n- State what happens to EXISTING rows in the migration docstring and the commit message. Existing-row silence is a block.\n- Change nothing outside migrations/ and the model it serves unless the work-order names it.\n- Tests: a test_migration_<nnn>_*.py that runs upgrade and downgrade against SQLite.\"\"\",\n \"frontend\": \"\"\"LANE: frontend (gdx_dispatch/frontend/src, Vue 3 + PrimeVue).\n- Every control calls a real endpoint that does the work \u2014 no stubs, no no-op buttons, no dead ends. Confirm the endpoint exists by reading its router AND that app.py mounts it (a decorator in an unmounted router is not an endpoint).\n- Register every component you use (unresolved components render as nothing \u2014 this repo shipped a Save button that never rendered).\n- Light AND dark mode; desktop AND phone. jsdom proves nothing about layout, so name what a human must walk in your closing message.\n- PRODUCT SHAPE IS NOT YOURS TO DECIDE: adding a new kind of control, removing or hiding an existing one, or choosing between UI shapes the work-order does not name (structured editor vs free text, dialog vs page) is a decision \u2014 stop with a ```decision block. The first run of this lane removed a Tags input nobody had asked to remove.\n- Tests: vitest next to the component (*.spec.js) asserting behaviour, not markup strings.\"\"\",\n \"plugin\": \"\"\"LANE: plugin (plugin_api/, plugin_host/).\n- type: list screens return a BARE JSON array, never {items: [...]}.\n- Manifest handling warns-and-strips unknown fields; NEVER raise during manifest parse (raising silently removes the plugin).\n- The plugin-host has NO network egress in production: nothing may pip-install or fetch at runtime.\n- Never touch, reference, or commit proprietary pricing plugins.\n- Tests: pytest under gdx_dispatch/tests matching the existing plugin tests.\"\"\",\n \"docs\": \"\"\"LANE: docs (docs/, *.md, ai-queue/work-orders).\n- Every plan doc has a status line on line 3 (PLAN \u00b7 PARTIALLY BUILT \u00b7 MERGED #N \u00b7 RELEASED vX.Y.Z) naming what is NOT built.\n- Never delete a stale doc; correct its header. Docs state, code proves: cite a PR number or a file:line for any claim of current state.\n- No private identifiers (customer, vendor, internal domain names).\n- No code changes in this lane. Set no tests; the work-order carries no_tests_ok: true.\"\"\",\n}\n\nif not repo:\n    result = {\"ok\": False, \"reason\": \"lane_prep: no repo_path from picker\"}\nelif lane not in LANES:\n    result = {\"ok\": False, \"lane\": lane,\n              \"reason\": f\"lane_prep: unknown slice_type {lane!r}; use one of \"\n                        f\"{sorted(LANES)} in the work-order frontmatter\"}\nelse:\n    path = os.path.join(repo, \"ai-queue\", \".lane\", \"instructions.md\")\n    os.makedirs(os.path.dirname(path), exist_ok=True)\n    with open(path, \"w\", encoding=\"utf-8\") as fh:\n        fh.write(LANES[lane] + \"\\n\")\n    # The work-order is COPIED into the clone and the implementer is pointed\n    # at the copy. Handing it the absolute path into the primary checkout\n    # was the one door out of the clone: on 2026-08-27 an implementer\n    # followed that path and committed on Doug's open feature branch. The\n    # primary's file stays the record the picker/decision_gate/finalize edit.\n    wo_copy = os.path.join(repo, \"ai-queue\", \".lane\", \"work-order.md\")\n    src = pick.get(\"task_md_path\")\n    if src:\n        with open(src, encoding=\"utf-8\") as fh:\n            body = fh.read()\n        with open(wo_copy, \"w\", encoding=\"utf-8\") as fh:\n            fh.write(body)\n    result = {\"ok\": True, \"lane\": lane, \"instructions_file\": path,\n              \"work_order_copy\": wo_copy}\n",
+        "timeout_s": 30
+      },
+      "ui": {
+        "position": {
+          "x": 460.0,
+          "y": 720.0
+        },
+        "color": null,
+        "icon": null,
+        "group": null
+      },
+      "metadata": {
+        "why": "Writes the lane's standing instructions to <clone>/ai-queue/.lane/instructions.md, which impl reads at dispatch (instructions_file). One implementer node, five rule sets \u2014 and each set is short, because bloated instructions get ignored."
+      }
+    },
+    {
+      "id": "impl",
+      "role": "implementer",
+      "kind": "claude_cli",
+      "config": {
+        "max_commits": 1,
+        "session_mode": "stateless",
+        "prompt_template": "You are working in the gdx_dispatch repository (this is the loop's dedicated clone). Read CLAUDE.md first \u2014 it is the working agreement and it is binding.\n\nYour working directory IS the repository; every file you read, edit, test or commit lives under it, and you never run git in any other directory. Execute the work-order at ai-queue/.lane/work-order.md (a copy placed in this repository for you). It names its own acceptance criteria, files_in, and out_of_scope; treat all three as binding.\n\nWork in this order:\n1. REUSE BEFORE WRITING: grep for an existing implementation of anything you are about to build \u2014 helper, endpoint, component. If it exists, call it or extend it; never copy it. Duplicated blocks are the dominant measured quality regression in AI-written code and the gate warns on them.\n2. TEST FIRST: write the failing test for the acceptance criteria, run it, and watch it fail. Then implement until it passes. A test you never saw fail proves nothing. Paste both runs (the failure and the pass) in your closing message.\n3. KEEP THE DIFF MINIMAL: change only what the work-order needs. No drive-by refactors, no renames, no formatting churn \u2014 a reviewer cannot see your change through that noise, and the gate blocks diffs over 800 effective lines.\n\nRules that override convenience:\n- Every create/update/delete mutation calls log_audit_event (or log_audit_event_sync / audit_or_rollback) \u2014 a mutation endpoint without one is incomplete (ARCHITECTURAL_INVARIANTS.md #1).\n- Soft-delete only on tables carrying deleted_at. Money mutations record the acting user.\n- Migrations must run on BOTH SQLite and Postgres; escape literal % as %%.\n- Never touch proprietary pricing plugins; never write private identifiers (customer, vendor, internal domain names) into code or commit message.\n- Make exactly ONE commit containing the whole change, tests included. Do not push. Do not use --no-verify.\n\nIf the work-order cannot be completed as written, do not work around it: make no commit and say plainly what stopped you.",
+        "instructions": "You are the implementer node of an orchestrator graph, working unattended in a dedicated clone. Stay inside this repository. One work-order, one commit, never push, never merge. Evidence over assertion: your closing message shows the test run output, not a claim that tests pass. This is a PUBLIC repo: commit messages and code comments carry no customer, vendor, or internal domain names. If a work-order asks for a migration, money-math change, or customer-facing behaviour change that its acceptance criteria do not fully specify, stop without committing and explain. When you stop for a decision, end your closing message with a fenced block ```decision containing JSON {\"questions\":[{\"id\":\"D1\",\"question\":\"\u2026\",\"options\":[\"\u2026\",\"\u2026\"],\"recommended\":\"\u2026\"}]} \u2014 one entry per decision, the options you can see, and the one you would pick. A `## Decisions` section in the work-order is a human's answers to an earlier pass: it is binding and overrides the acceptance criteria where they conflict; never re-ask an answered id. ALSO a decision, not a judgment call: product shape \u2014 adding a new kind of control, removing or hiding an existing one, choosing between UI shapes the work-order does not name, or which page/surface something lives on; and any destructive data action. Office-facing counts as much as customer-facing. When in doubt, ask: a question costs nothing, a guessed UI costs a rebuild.",
+        "timeout_s": 2400,
+        "instructions_file": "~/github_gdx_dispatch/gdx-pitlane/ai-queue/.lane/instructions.md"
+      },
+      "ui": {
+        "position": {
+          "x": 690.0,
+          "y": 240.0
+        },
+        "color": null,
+        "icon": null,
+        "group": null
+      },
+      "metadata": {
+        "why": "claude_cli commits its own work and treats 'a new commit appeared' as success. Stateless: work-orders are unrelated one-shots. Loads the repo's CLAUDE.md itself; instructions layer on top."
+      }
+    },
+    {
+      "id": "checks",
+      "role": "primitive",
+      "kind": "python_script",
+      "config": {
+        "code": "# The lane-aware test gate. One node, five strategies, because every slice\n# used to pay the full 13-minute backend suite whatever it touched:\n#   backend   targeted pytest (tests naming the touched modules) \u2014 the full\n#             split suite only when money/core paths changed\n#   migration the migration's own test module(s) + every test_migration_*.py\n#   frontend  vitest on the touched components' specs (all specs if none)\n#   plugin    pytest on plugin tests\n#   docs      nothing to run; passes (guards/audit still judge it)\n# Known-flake protocol as CLAUDE.md prescribes for a human: on a red run the\n# FAILED ids are re-run once alone; green alone = pass with a warning naming\n# them (first real run: test_outlook_bounce_detect on a 12-min shard).\n# Missing upstream data is a BLOCK with a reason, never a crash.\nimport os\nimport re\nimport subprocess\n\npick = inputs.get(\"pick\") or {}\nimpl = next((v for v in inputs.values()\n             if isinstance(v, dict) and v.get(\"commit_sha\")), {})\nlane = inputs.get(\"route\")\nif isinstance(lane, dict):\n    lane = lane.get(\"result\") or lane.get(\"target\")\nlane = str(lane or \"backend\").strip().lower()\nrepo = pick.get(\"repo_path\")\nsha = impl.get(\"commit_sha\")\nLOG_DIR = \"/tmp/gdx_split\"\n# the image node builds docker-app:pitlane from the clone when a build input\n# changed; fall back to the machine's docker-app only if that node is absent\nIMAGE = ((inputs.get(\"image\") or {}).get(\"result\") or inputs.get(\"image\") or {})\nIMAGE = IMAGE.get(\"image\") if isinstance(IMAGE, dict) else None\nIMAGE = IMAGE or \"docker-app\"\nPYTEST = (\"docker run --rm --entrypoint python \"\n          \"-e JWT_SECRET=orchestrator-gate-not-a-real-secret-0123456789abcdef \"\n          f\"-v {repo}:/app -w /app {IMAGE} -m pytest\")\n# money/invariant paths: a change here runs the FULL suite. core/ is not\n# blanket-included \u2014 core/timesheet_delivery.py tripped it into 13 minutes.\nMONEY = re.compile(r\"gdx_dispatch/(core/(payments|invoice|ledger|gl_|deposit|billing|stripe|audit|auth)|routers/(payments|invoices|billing|deposits|estimates)|services/(payment|invoice|billing|ledger|gl)|models/)\")\nMAX_TARGETED = 20  # beyond this the parallel split suite is faster and flake-guarded\n\nwarnings, retried, still_red, ran = [], [], [], \"\"\nok = None\n\n\ndef sh(argv, timeout, cwd=repo, env=None):\n    return subprocess.run(argv, cwd=cwd, capture_output=True, text=True,\n                          timeout=timeout, env=env)\n\n\ndef docker_pytest(args, timeout=1800):\n    return sh(PYTEST.split() + [\"-q\", \"-p\", \"no:cacheprovider\", *args], timeout)\n\n\ndef retry_alone(tail_source_logs):\n    \"\"\"The flake protocol: re-run FAILED ids alone once.\"\"\"\n    global ok, retried, still_red\n    failed = set()\n    for src in tail_source_logs:\n        for line in src.splitlines():\n            m = re.match(r\"^(?:FAILED|ERROR)\\s+(\\S+::\\S+)\", line)\n            if m:\n                failed.add(m.group(1).split(\" - \")[0])\n    retried = sorted(failed)\n    if not retried or len(retried) > 40:\n        if retried:\n            warnings.append(f\"{len(retried)} failures \u2014 too many to retry alone; real red.\")\n        return\n    iso = docker_pytest(retried, timeout=1500)\n    if iso.returncode == 0:\n        ok = True\n        warnings.append(f\"{len(retried)} test(s) failed in the batch but PASSED alone \u2014 \"\n                        f\"the known cross-file flake shape: {retried}. Gate opened on \"\n                        \"the isolated run.\")\n    else:\n        still_red = [ln for ln in (iso.stdout or \"\").splitlines()\n                     if ln.startswith((\"FAILED\", \"ERROR\"))][:10]\n\n\nif not repo or not sha:\n    result = {\"ok\": False, \"lane\": lane, \"suite_tail\":\n              \"checks: no repo_path/commit_sha from upstream \u2014 nothing to test.\"}\nelse:\n    names = sh([\"git\", \"show\", \"--name-only\", \"--format=\", sha], 30).stdout.split()\n    tail = \"\"\n\n    if lane == \"docs\":\n        code_touched = [n for n in names if not n.endswith((\".md\", \".txt\", \".rst\")) and \"docs/\" not in n and \"ai-queue/\" not in n]\n        ok = not code_touched\n        tail = (\"docs lane: no tests to run\" if ok else\n                f\"docs lane touched non-doc files: {code_touched[:5]} \u2014 use a code lane\")\n\n    elif lane == \"frontend\":\n        fe = os.path.join(repo, \"gdx_dispatch\", \"frontend\")\n        nm = os.path.join(fe, \"node_modules\")\n        if not os.path.isdir(nm):\n            src = os.path.expanduser(\"~/github_gdx_dispatch/gdx_dispatch/gdx_dispatch/frontend/node_modules\")\n            if os.path.isdir(src):\n                os.symlink(src, nm)  # the static_checks plugin's trick: borrow the live repo's deps\n        specs = [n for n in names if re.search(r\"\\.(spec|test)\\.[jt]s$\", n)]\n        touched = [n for n in names if n.startswith(\"gdx_dispatch/frontend/src/\") and n.endswith((\".vue\", \".js\", \".ts\")) and n not in specs]\n        # specs next to touched components, by basename\n        for t in touched:\n            base = os.path.splitext(os.path.basename(t))[0]\n            for root, _d, files in os.walk(os.path.join(fe, \"src\")):\n                for f in files:\n                    if f.startswith(base + \".\") and re.search(r\"\\.(spec|test)\\.[jt]s$\", f):\n                        specs.append(os.path.relpath(os.path.join(root, f), repo))\n        specs = sorted(set(specs))\n        argv = [\"npx\", \"vitest\", \"run\", \"--reporter=dot\"] + [os.path.relpath(s, \"gdx_dispatch/frontend\") for s in specs]\n        proc = sh(argv, 900, cwd=fe)\n        ok = proc.returncode == 0\n        ran = \" \".join(argv)\n        tail = ((proc.stdout or \"\") + (proc.stderr or \"\")).strip()[-3000:]\n        if not specs:\n            warnings.append(\"frontend lane: no spec files touched or matched \u2014 the WHOLE vitest suite ran\")\n\n    elif lane in (\"migration\", \"plugin\", \"backend\"):\n        if lane == \"migration\":\n            targets = [n for n in names if n.startswith(\"gdx_dispatch/tests/\")]\n            targets += [\"gdx_dispatch/tests/\"] if not targets else []\n            # every migration test, so ordering/downgrade regressions surface\n            targets = sorted(set(targets + [\n                os.path.join(\"gdx_dispatch/tests\", f) for f in os.listdir(os.path.join(repo, \"gdx_dispatch/tests\"))\n                if f.startswith(\"test_migration\") and f.endswith(\".py\")]))\n        elif lane == \"plugin\":\n            targets = sorted(set(\n                [n for n in names if n.startswith(\"gdx_dispatch/tests/\")] +\n                [os.path.join(\"gdx_dispatch/tests\", f) for f in os.listdir(os.path.join(repo, \"gdx_dispatch/tests\"))\n                 if \"plugin\" in f and f.endswith(\".py\")]))\n        else:  # backend: tests that name the touched modules, plus touched tests\n            mods = {os.path.splitext(os.path.basename(n))[0] for n in names\n                    if n.endswith(\".py\") and \"/tests/\" not in n}\n            targets = set(n for n in names if n.startswith(\"gdx_dispatch/tests/\") and n.endswith(\".py\"))\n            tests_dir = os.path.join(repo, \"gdx_dispatch/tests\")\n            for f in os.listdir(tests_dir):\n                if not (f.startswith(\"test_\") and f.endswith(\".py\")):\n                    continue\n                try:\n                    body = open(os.path.join(tests_dir, f), errors=\"replace\").read()\n                except OSError:\n                    continue\n                # a test is \"about\" a module when it IMPORTS it (or patches\n                # it by dotted path) \u2014 a bare word match on \"settings\" once\n                # selected 77 files\n                if any(re.search(rf\"(^\\s*(from|import)\\s+[\\w.]*\\b{re.escape(m)}\\b|['\\\"][\\w.]*\\.{re.escape(m)}\\b)\", body, re.M) for m in mods):\n                    targets.add(os.path.join(\"gdx_dispatch/tests\", f))\n            targets = sorted(targets)\n        full = lane == \"backend\" and any(MONEY.search(n) for n in names)\n        if len(targets) > MAX_TARGETED and not full:\n            warnings.append(f\"{lane} lane: {len(targets)} targeted test files \u2014 more than \"\n                            f\"{MAX_TARGETED}, so the parallel split suite runs instead\")\n            full = True\n        if not targets and not full:\n            # conftest.py refuses a bare `pytest gdx_dispatch/tests/` on\n            # purpose (serial, slow); the whole tree goes through the split\n            # runner or not at all\n            warnings.append(f\"{lane} lane: no targeted tests found for the touched \"\n                            \"modules \u2014 running the full split suite instead\")\n            full = True\n        if full:\n            env = dict(os.environ, PYTEST=PYTEST, N=\"4\", LOG_DIR=LOG_DIR)\n            proc = sh([\"bash\", \"gdx_dispatch/tools/run_tests_split.sh\"], 3300, env=env)\n            ran = \"FULL split suite (money/core path touched)\"\n            logs = []\n            if os.path.isdir(LOG_DIR):\n                for name in os.listdir(LOG_DIR):\n                    if name.endswith(\".log\"):\n                        logs.append(open(os.path.join(LOG_DIR, name), errors=\"replace\").read())\n        else:\n            proc = docker_pytest(targets, timeout=2400)\n            ran = f\"targeted pytest: {targets[:12]}{' \u2026' if len(targets) > 12 else ''}\"\n            logs = [proc.stdout or \"\"]\n        tail = ((proc.stdout or \"\") + \"\\n\" + (proc.stderr or \"\")).strip()[-3000:]\n        ok = proc.returncode == 0\n        if not ok:\n            retry_alone(logs)\n    else:\n        ok = False\n        tail = f\"checks: unknown lane {lane!r}\"\n\n    result = {\"ok\": bool(ok), \"lane\": lane, \"ran\": ran, \"suite_tail\": tail, \"sha\": sha,\n              \"retried_in_isolation\": retried, \"still_red_in_isolation\": still_red,\n              \"warnings\": warnings}\n",
+        "timeout_s": 5400
+      },
+      "ui": {
+        "position": {
+          "x": 940.0,
+          "y": 60.0
+        },
+        "color": null,
+        "icon": null,
+        "group": null
+      },
+      "metadata": {
+        "why": "The honest gate: run_tests_split.sh through the docker-app image, the same harness a human uses. reviewer.static_checks can't judge this graph \u2014 it validates a staging dir and a committing node never makes one."
+      }
+    },
+    {
+      "id": "guards",
+      "role": "primitive",
+      "kind": "python_script",
+      "config": {
+        "code": "# Deterministic invariant gate over the implementer's commit. Each check is\n# a failure class with a receipt in this repo's record, or a practice with a\n# citation (see docs/design/ai-pitlane-orchestrator-loop.md):\n#   1. mutation route without log_audit_event  (invariant #1; payments router\n#      shipped 7 mutation routes with 0 gates and a green authz sweep)\n#   2. unescaped literal % in a migration      (CLAUDE.md: SQLite+PG, %% rule)\n#   3. private identifiers in diff or message  (public repo hard rule)\n#   4. WARN: source-text-presence tests        (proves authorship, not behavior)\n#   5. diff size: WARN > 400 effective lines, BLOCK > 800 (SmartBear/Cisco:\n#      defect detection drops sharply past 200-400 LOC per review; Google\n#      eng-practices: ~100 lines reasonable, 1000 too large). Escape:\n#      work-order frontmatter `allow_large_diff: true`.\n#   6. logic change with no test change        (Google eng-practices: a CL\n#      that adds or changes logic carries its tests). Escape: frontmatter\n#      `no_tests_ok: true` for docs/config-only slices.\n#   7. WARN: repeated >=5-line block inside the diff (GitClear 2025, 211M\n#      lines: AI-assisted code clones up 4x, refactoring 25%->10% \u2014 flag\n#      copy-paste so the audit judges reuse instead).\n# Blocks (ok=False) stop the required edge into push. Warnings ride to report.\nimport os\nimport ast\nimport json\nimport re\nimport subprocess\n\n# the implementer is whichever upstream carries a commit_sha (lanes may\n# rename or add implementer nodes; the gate must not hard-code \"impl\")\nimpl = next((v for v in inputs.values()\n             if isinstance(v, dict) and v.get(\"commit_sha\")), {})\npick = inputs.get(\"pick\") or {}\nsha = impl.get(\"commit_sha\")\nrepo = pick.get(\"repo_path\")\nfrontmatter = pick.get(\"frontmatter\") or {}\n\nGENERATED = re.compile(\n    r\"(package-lock\\.json|uv\\.lock|openapi\\.json|\\.min\\.|^dist/|/dist/)\")\nWARN_LINES, BLOCK_LINES = 400, 800\n\n# Private identifiers (domains, hostnames) live OUTSIDE the repository, one\n# regex per line in <config dir>/private_identifiers.txt. This graph is\n# committed, and a scrubber that names what it scrubs publishes it.\n_cfg_dir = os.environ.get(\"AI_PITLANE_CONFIG_DIR\") or os.path.join(\n    os.environ.get(\"XDG_CONFIG_HOME\") or os.path.expanduser(\"~/.config\"), \"ai-pitlane\")\n_private_file = os.path.join(_cfg_dir, \"private_identifiers.txt\")\ntry:\n    _private_patterns = [ln.strip() for ln in open(_private_file, encoding=\"utf-8\")\n                         if ln.strip() and not ln.startswith(\"#\")]\nexcept OSError:\n    _private_patterns = []\nPRIVATE = re.compile(\"|\".join(_private_patterns), re.I) if _private_patterns else None\nMUTATION_DECO = re.compile(\n    r\"^\\+\\s*@(?:router|app)\\.(post|put|patch|delete)\\(\", re.M)\nPCT = re.compile(r\"(?<!%)%(?!%|s\\b|\\()\")\nSRC_TEXT_TEST = re.compile(r\"read_text|getsource\")\n\nblocks, warnings = [], []\neffective = None\n\n\ndef git(*args, timeout=30):\n    p = subprocess.run([\"git\", \"-C\", repo, *args],\n                       capture_output=True, text=True, timeout=timeout)\n    if p.returncode != 0:\n        raise RuntimeError(p.stderr.strip()[:300])\n    return p.stdout\n\n\nif not sha or not repo:\n    blocks.append(\"guards: missing commit_sha or repo_path from upstream\")\nelse:\n    try:\n        message = git(\"show\", \"-s\", \"--format=%B\", sha)\n        diff = git(\"show\", \"-p\", \"--no-color\", \"--format=\", sha, timeout=60)\n\n        # \u2500\u2500 3. private identifiers \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n        if PRIVATE is None:\n            blocks.append(f\"guards: {_private_file} is missing or empty \u2014 \"\n                          \"cannot check for private identifiers (fail closed)\")\n        elif PRIVATE.search(message):\n            blocks.append(\"private identifier in the commit message \"\n                          \"(public repo \u2014 reword it)\")\n        if PRIVATE is not None:\n            for line in diff.splitlines():\n                if line.startswith(\"+\") and not line.startswith(\"+++\") \\\n                        and PRIVATE.search(line):\n                    blocks.append(f\"private identifier added in diff: {line[:120]}\")\n                    break\n\n        # split the diff per file\n        per_file = {}\n        current = None\n        for line in diff.splitlines():\n            if line.startswith(\"+++ b/\"):\n                current = line[6:]\n                per_file[current] = []\n            elif current and line.startswith(\"+\") and not line.startswith(\"+++\"):\n                per_file[current].append(line[1:])\n\n        for path, added in per_file.items():\n            added_text = \"\\n\".join(added)\n\n            # \u2500\u2500 1. new mutation routes must audit \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n            if path.startswith(\"gdx_dispatch/routers/\") and path.endswith(\".py\"):\n                decos = MUTATION_DECO.findall(\"\\n\".join(\"+\" + a for a in added))\n                if decos:\n                    # find each newly-decorated handler in the post-image and\n                    # require a log_audit_event call (or an explicit\n                    # `# audit-exempt: <reason>` marker) in its body\n                    post = git(\"show\", f\"{sha}:{path}\", timeout=20)\n                    try:\n                        tree = ast.parse(post)\n                    except SyntaxError as exc:\n                        blocks.append(f\"{path}: unparseable at {sha[:8]}: {exc}\")\n                        continue\n                    new_handler_names = set()\n                    lines = added\n                    for i, l in enumerate(lines):\n                        if re.match(r\"\\s*@(router|app)\\.(post|put|patch|delete)\\(\", l):\n                            for l2 in lines[i + 1:i + 8]:\n                                m = re.match(r\"\\s*(?:async\\s+)?def\\s+(\\w+)\", l2)\n                                if m:\n                                    new_handler_names.add(m.group(1))\n                                    break\n                    for fn in ast.walk(tree):\n                        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):\n                            continue\n                        if fn.name not in new_handler_names:\n                            continue\n                        src = ast.get_source_segment(post, fn) or \"\"\n                        calls = {\n                            n.func.attr if isinstance(n.func, ast.Attribute)\n                            else getattr(n.func, \"id\", \"\")\n                            for n in ast.walk(fn) if isinstance(n, ast.Call)\n                        }\n                        # the repo's real audit vocabulary (verified 2026-08-26):\n                        # log_audit_event, log_audit_event_sync, audit_or_rollback.\n                        # ensure_audit_table alone only creates the table.\n                        audits = any(\n                            \"audit\" in c.lower() and c != \"ensure_audit_table\"\n                            for c in calls)\n                        if not audits and \"audit-exempt\" not in src \\\n                                and \"audit-delegated\" not in src:\n                            blocks.append(\n                                f\"{path}::{fn.name}: new mutation route with no \"\n                                \"audit call (invariant #1). Call \"\n                                \"log_audit_event, or mark `# audit-delegated: \"\n                                \"<service>` if a called service audits, or \"\n                                \"`# audit-exempt: <reason>` if truly read-only.\")\n\n            # \u2500\u2500 2. migrations: unescaped % \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n            if \"/migrations/versions/\" in path:\n                for a in added:\n                    stripped = a.strip()\n                    if stripped.startswith(\"#\"):\n                        continue\n                    if PCT.search(a) and \"strftime\" not in a:\n                        blocks.append(\n                            f\"{path}: unescaped literal % in a migration \"\n                            f\"(escape as %%): {a.strip()[:120]}\")\n\n            # \u2500\u2500 4. WARN: source-text-presence tests \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n            if \"/tests/\" in path or path.startswith(\"tests/\"):\n                for a in added:\n                    if SRC_TEXT_TEST.search(a) and \"assert\" in added_text:\n                        warnings.append(\n                            f\"{path}: test reads source text ({a.strip()[:80]}) \"\n                            \"\u2014 presence-in-source proves authorship, not \"\n                            \"behavior. Absence-assertions are fine.\")\n                        break\n        # \u2500\u2500 5. diff size (SmartBear 200-400 LOC; Google ~100/1000) \u2500\u2500\u2500\u2500\u2500\n        numstat = git(\"show\", \"--numstat\", \"--format=\", sha)\n        effective = 0\n        for row in numstat.splitlines():\n            parts = row.split(\"\\t\")\n            if len(parts) != 3 or parts[0] == \"-\":\n                continue\n            if GENERATED.search(parts[2]):\n                continue\n            effective += int(parts[0]) + int(parts[1])\n        if effective > BLOCK_LINES and not frontmatter.get(\"allow_large_diff\"):\n            blocks.append(\n                f\"diff is {effective} effective lines (> {BLOCK_LINES}). \"\n                \"Defect detection collapses at this size \u2014 split the \"\n                \"work-order, or set `allow_large_diff: true` in its \"\n                \"frontmatter if the size is genuinely irreducible.\")\n        elif effective > WARN_LINES:\n            warnings.append(\n                f\"diff is {effective} effective lines (> {WARN_LINES}): \"\n                \"review effectiveness drops past 200-400 changed lines. \"\n                \"Consider splitting the next slice like this one.\")\n\n        # \u2500\u2500 6. logic change carries its tests (Google eng-practices) \u2500\u2500\u2500\n        changed_paths = [p.split(\"\\t\")[2] for p in numstat.splitlines()\n                         if len(p.split(\"\\t\")) == 3]\n        logic = [p for p in changed_paths\n                 if (p.startswith(\"gdx_dispatch/\") and p.endswith(\".py\")\n                     and \"/tests/\" not in p and \"/migrations/\" not in p)\n                 or (p.startswith(\"gdx_dispatch/frontend/src/\")\n                     and p.rsplit(\".\", 1)[-1] in (\"vue\", \"js\", \"ts\"))]\n        touched_tests = [p for p in changed_paths\n                         if \"/tests/\" in p\n                         or p.rsplit(\"/\", 1)[-1].startswith(\"test_\")\n                         or \".spec.\" in p or \".test.\" in p]\n        if logic and not touched_tests and not frontmatter.get(\"no_tests_ok\"):\n            blocks.append(\n                f\"logic changed ({len(logic)} file(s), e.g. {logic[0]}) with \"\n                \"no test file in the commit. A change to behavior carries its \"\n                \"tests. If this slice genuinely needs none (docs, config, \"\n                \"comment-only), set `no_tests_ok: true` in the work-order \"\n                \"frontmatter and say why in its body.\")\n\n        # \u2500\u2500 8. WARN: scope drift vs the work-order's files_in \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n        #  (Tambon et al. 2024: \"Non-Prompted Consideration\" \u2014 the model\n        #   changes things nobody asked for; also this repo's out_of_scope\n        #   rule, which only works if someone checks it)\n        task_md = pick.get(\"task_md_path\")\n        listed = set()\n        try:\n            body = open(task_md, encoding=\"utf-8\").read() if task_md else \"\"\n            sec = re.search(r\"##\\s*files_in(.*?)(?:\\n##\\s|\\Z)\", body, re.S)\n            if sec:\n                listed = set(re.findall(r\"`([^`]+)`\", sec.group(1)))\n        except OSError:\n            body = \"\"\n        if listed:\n            drift = [p for p in changed_paths\n                     if p not in listed and p not in touched_tests\n                     and not GENERATED.search(p)]\n            if drift:\n                warnings.append(\n                    f\"{len(drift)} changed file(s) not named in the work-order's \"\n                    f\"files_in, e.g. {drift[0]} \u2014 scope drift, or files_in was \"\n                    \"incomplete. The audit decides which.\")\n\n        # \u2500\u2500 9. BLOCK: imports of packages this repo does not depend on \u2500\u2500\n        #  (Spracklen et al., USENIX Security 2025: >=5.2% of packages\n        #   recommended by commercial LLMs do not exist \u2014 \"slopsquatting\")\n        import sys as _sys\n        known = set(getattr(_sys, \"stdlib_module_names\", ()))\n        known |= {\"gdx_dispatch\", \"tests\", \"conftest\", \"plugin_api\", \"plugin_host\",\n                  \"alembic\", \"migrations\"}\n        for top in git(\"ls-tree\", \"--name-only\", f\"{sha}\").split():\n            known.add(top.replace(\"-\", \"_\").lower())\n        for manifest in (\"gdx_dispatch/requirements.txt\", \"requirements.txt\"):\n            try:\n                for ln in git(\"show\", f\"{sha}:{manifest}\").splitlines():\n                    ln = ln.strip()\n                    if ln and not ln.startswith((\"#\", \"-\")):\n                        nm = re.split(r\"[<>=!~\\[; ]\", ln, 1)[0]\n                        known.add(nm.replace(\"-\", \"_\").lower())\n            except RuntimeError:\n                pass\n        try:  # every resolved dist, transitive included\n            for m in re.finditer(r'^name = \"([^\"]+)\"', git(\"show\", f\"{sha}:uv.lock\"), re.M):\n                known.add(m.group(1).replace(\"-\", \"_\").lower())\n        except RuntimeError:\n            pass\n        # import-name != distribution-name, the common ones\n        known |= {\"pil\", \"yaml\", \"dateutil\", \"jose\", \"jwt\", \"dotenv\", \"bs4\",\n                  \"cv2\", \"fitz\", \"google\", \"sklearn\", \"attr\", \"pkg_resources\",\n                  \"setuptools\", \"_pytest\", \"pytest\", \"httpx\", \"starlette\",\n                  \"multipart\", \"email_validator\", \"pydantic_settings\", \"sqlalchemy\"}\n        for path, added in per_file.items():\n            if not path.endswith(\".py\"):\n                continue\n            for a in added:\n                # real import syntax only \u2014 docstring prose like \"from the\n                # office bell ...\" matched a looser pattern on real history\n                m = (re.match(r\"\\s*from\\s+([A-Za-z_]\\w*)[\\w.]*\\s+import\\s\", a)\n                     or re.match(r\"\\s*import\\s+([A-Za-z_]\\w*)[\\w.]*\\s*(?:,|\\s+as\\s|$)\", a))\n                if not m:\n                    continue\n                top = m.group(1).lower()\n                if top not in known and not top.startswith(\"_\"):\n                    blocks.append(\n                        f\"{path}: imports `{m.group(1)}`, which is not in the \"\n                        \"stdlib, this repo, requirements.txt or uv.lock. A \"\n                        \"hallucinated package is a supply-chain hole; add a real \"\n                        \"dependency deliberately or drop the import.\")\n                    break\n        # JS: bare specifiers must be declared in frontend/package.json\n        try:\n            pkg = json.loads(git(\"show\", f\"{sha}:gdx_dispatch/frontend/package.json\"))\n            declared = set(pkg.get(\"dependencies\", {})) | set(pkg.get(\"devDependencies\", {}))\n        except Exception:  # noqa: BLE001\n            declared = None\n        if declared is not None:\n            for path, added in per_file.items():\n                if not path.startswith(\"gdx_dispatch/frontend/src/\"):\n                    continue\n                for a in added:\n                    m = re.search(r\"\"\"from\\s+['\"]([^'\"./][^'\"]*)['\"]\"\"\", a)\n                    if not m:\n                        continue\n                    spec = m.group(1)\n                    if spec.startswith(\"node:\") or spec in (\n                            \"fs\", \"path\", \"url\", \"os\", \"crypto\", \"util\", \"events\",\n                            \"child_process\", \"stream\", \"http\", \"https\", \"assert\"):\n                        continue  # Node builtins are not packages\n                    base = \"/\".join(spec.split(\"/\")[:2]) if spec.startswith(\"@\") else spec.split(\"/\")[0]\n                    if base not in declared and base not in (\"vue\", \"vue-router\"):\n                        blocks.append(\n                            f\"{path}: imports `{spec}` which package.json does not \"\n                            \"declare \u2014 hallucinated or undeclared dependency.\")\n                        break\n\n        # \u2500\u2500 10. BLOCK: tests deleted or skipped to get green \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n        #  (this repo's record: e2e green-by-skip, a test that \"lies\",\n        #   14 GDPR tests silently skipping; agents under pressure make\n        #   red tests disappear rather than fix the code)\n        removed_tests, added_skips = [], []\n        for line in diff.splitlines():\n            if line.startswith(\"-\") and not line.startswith(\"---\"):\n                m = re.match(r\"-\\s*(?:async\\s+)?def\\s+(test_\\w+)\", line)\n                if m:\n                    removed_tests.append(m.group(1))\n            elif line.startswith(\"+\") and not line.startswith(\"+++\"):\n                if re.search(r\"pytest\\.mark\\.(skip|xfail)|pytest\\.skip\\(|\\b(it|test|describe)\\.skip\\(|\\bxit\\(|\\bxdescribe\\(\", line):\n                    added_skips.append(line.strip()[:80])\n        if (removed_tests or added_skips) and not frontmatter.get(\"test_removal_ok\"):\n            what = []\n            if removed_tests:\n                what.append(f\"deleted tests: {removed_tests[:5]}\")\n            if added_skips:\n                what.append(f\"added skips: {added_skips[:3]}\")\n            blocks.append(\n                \"tests removed or skipped in this commit \u2014 \" + \"; \".join(what) +\n                \". A red test is fixed in the code, not in the test. If the \"\n                \"work-order genuinely retires a test, set `test_removal_ok: \"\n                \"true` in its frontmatter and say why in its body.\")\n\n        # \u2500\u2500 11. WARN: swallowed exceptions / silent fallbacks \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n        #  (this repo's highest defect class: \"fakes a success response\n        #   without doing the work\" \u2014 equipment save 405'd for 3 months\n        #   behind a dialog that said Updated)\n        for path, added in per_file.items():\n            if not path.endswith(\".py\"):\n                continue\n            for i, a in enumerate(added):\n                if re.match(r\"\\s*except(\\s+Exception)?\\s*:\", a) or re.match(r\"\\s*except\\s+BaseException\", a):\n                    nxt = \" \".join(x.strip() for x in added[i + 1:i + 3])\n                    if re.match(r\"(pass|return\\s*(None|\\{\\}|\\[\\]|False|\\\"\\\"|'')?\\s*$|continue)\", nxt):\n                        warnings.append(\n                            f\"{path}: broad except that swallows the error \"\n                            f\"({a.strip()[:40]} \u2192 {nxt[:30]}). Silent fallback \"\n                            \"is this repo's highest defect class; the audit \"\n                            \"must see a reason it is safe here.\")\n                        break\n\n        # \u2500\u2500 7. WARN: intra-diff duplication (GitClear 2025) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n        windows = {}\n        for path, added in per_file.items():\n            if GENERATED.search(path):\n                continue\n            norm = [re.sub(r\"\\s+\", \" \", a.strip()) for a in added]\n            norm = [n for n in norm if len(n) > 10]\n            for i in range(len(norm) - 4):\n                w = \"\\n\".join(norm[i:i + 5])\n                if w in windows and windows[w] != path:\n                    warnings.append(\n                        f\"a >=5-line added block appears in both \"\n                        f\"{windows[w]} and {path} \u2014 copied code instead of a \"\n                        \"shared helper? (AI-assisted duplication is the \"\n                        \"dominant measured quality regression)\")\n                    break\n                windows.setdefault(w, path)\n    except Exception as exc:  # noqa: BLE001\n        blocks.append(f\"guards: could not inspect commit {str(sha)[:10]}: {exc}\")\n\nresult = {\"ok\": not blocks, \"blocks\": blocks, \"warnings\": warnings, \"sha\": sha,\n          \"effective_lines\": effective}\n",
+        "timeout_s": 300
+      },
+      "ui": {
+        "position": {
+          "x": 940.0,
+          "y": 200.0
+        },
+        "color": null,
+        "icon": null,
+        "group": null
+      },
+      "metadata": {
+        "why": "Deterministic invariant gate, each check counterfactual-tested against real history 2026-08-26: new mutation route without an audit call (fired on a synthetic violation, cleared log_audit_event_sync/audit_or_rollback variants), unescaped % in migrations, private identifiers in diff/message (real finding: recent main squash commits already carry the prod domain via PR-body walk stamps), warn on source-text-presence tests. Blocks stop the required edge into push."
+      }
+    },
+    {
+      "id": "security",
+      "role": "primitive",
+      "kind": "python_script",
+      "config": {
+        "code": "# Diff-scoped security scan of the implementer's commit. A python_script and\n# not a scanner-role node on purpose: the scanner kinds (bandit_sast,\n# semgrep) scan a whole directory, and a whole-repo scan of this codebase\n# carries years of pre-existing findings, so it could only ever block or\n# never block. Scanning only the files THIS commit touched makes the gate\n# about the slice. bandit is local and offline; semgrep --config auto needs\n# the registry (network) and is left out.\n# Blocks on HIGH severity with >= MEDIUM confidence; MEDIUM severity warns.\n# A missing scanner is a block (fail-closed), not a pass.\nimport json\nimport shutil\nimport subprocess\n\nimpl = next((v for v in inputs.values()\n             if isinstance(v, dict) and v.get(\"commit_sha\")), {})\npick = inputs.get(\"pick\") or {}\nsha = impl.get(\"commit_sha\")\nrepo = pick.get(\"repo_path\")\n\nblocks, warnings, scanned = [], [], []\n\nif not sha or not repo:\n    blocks.append(\"security: missing commit_sha or repo_path from upstream\")\nelse:\n    names = subprocess.run(\n        [\"git\", \"-C\", repo, \"show\", \"--name-only\", \"--format=\", sha],\n        capture_output=True, text=True, timeout=30).stdout.split()\n    py = [p for p in names if p.endswith(\".py\") and \"/tests/\" not in p\n          and not p.startswith(\"tests/\")]\n    bandit = shutil.which(\"bandit\")\n    if py and not bandit:\n        blocks.append(\"security: bandit is not on PATH \u2014 nothing scanned, \"\n                      \"nothing lands (install it or drop this gate on purpose)\")\n    elif py:\n        scanned = py\n        proc = subprocess.run(\n            [bandit, \"-f\", \"json\", \"-q\", *py],\n            cwd=repo, capture_output=True, text=True, timeout=300)\n        try:\n            report = json.loads(proc.stdout or \"{}\")\n        except ValueError:\n            report = {}\n        for r in report.get(\"results\", []):\n            sev = str(r.get(\"issue_severity\", \"\")).upper()\n            conf = str(r.get(\"issue_confidence\", \"\")).upper()\n            line = (f\"{r.get('filename')}:{r.get('line_number')} \"\n                    f\"{r.get('test_id')} {r.get('issue_text', '')[:100]}\")\n            if sev == \"HIGH\" and conf in (\"HIGH\", \"MEDIUM\"):\n                blocks.append(f\"bandit HIGH: {line}\")\n            elif sev in (\"HIGH\", \"MEDIUM\"):\n                warnings.append(f\"bandit {sev}/{conf}: {line}\")\n        for e in report.get(\"errors\", []):\n            warnings.append(f\"bandit could not scan: {e}\")\n\n    # dependency changes: audit the manifest the commit touched\n    if any(n.endswith(\"requirements.txt\") for n in names):\n        pa = shutil.which(\"pip-audit\")\n        req = next(n for n in names if n.endswith(\"requirements.txt\"))\n        if pa:\n            proc = subprocess.run(\n                [pa, \"-r\", req, \"--format\", \"json\", \"--progress-spinner\", \"off\"],\n                cwd=repo, capture_output=True, text=True, timeout=600)\n            try:\n                deps = json.loads(proc.stdout or \"{}\").get(\"dependencies\", [])\n            except ValueError:\n                deps = []\n            vulns = [(d.get(\"name\"), d.get(\"version\"), v.get(\"id\"))\n                     for d in deps for v in d.get(\"vulns\", [])]\n            if vulns:\n                warnings.append(\n                    f\"pip-audit: {len(vulns)} known vulnerability(ies) in {req} \"\n                    f\"after this commit, e.g. {vulns[0]} \u2014 pre-existing ones \"\n                    \"are not this slice's fault; new pins are.\")\n        else:\n            warnings.append(\"security: pip-audit not on PATH; requirements \"\n                            \"change was not audited\")\n\nresult = {\"ok\": not blocks, \"blocks\": blocks, \"warnings\": warnings,\n          \"scanned\": scanned, \"sha\": sha}\n",
+        "timeout_s": 900
+      },
+      "ui": {
+        "position": {
+          "x": 940.0,
+          "y": 340.0
+        },
+        "color": null,
+        "icon": null,
+        "group": null
+      },
+      "metadata": {
+        "why": "bandit on the .py files THIS commit touched (diff-scoped \u2014 a whole-repo scan carries years of baseline and could never gate); HIGH severity blocks; pip-audit warns when requirements.txt changed. Missing scanner = block."
+      }
+    },
+    {
+      "id": "audit_claude",
+      "role": "reviewer",
+      "kind": "cli_review",
+      "config": {
+        "cli_cmd": [
+          "claude",
+          "--print",
+          "--output-format",
+          "json",
+          "--setting-sources",
+          "project",
+          "--tools",
+          "Read,Grep,Glob,Bash",
+          "--allowedTools",
+          "Read,Grep,Glob,Bash(git show *),Bash(git diff *),Bash(git log *),Bash(git grep *)"
+        ],
+        "review_protocol": "You are an ADVERSARIAL auditor for a commit made by an AI agent in the\ngdx_dispatch repository. Your default stance is refusal: hunt for the\nfoundational lie in this change. Judge the diff against the work-order's\nacceptance criteria and these repo invariants:\n- every create/update/delete mutation calls log_audit_event (or a variant:\n  log_audit_event_sync, audit_or_rollback) or documents its delegation\n- soft-delete only on tables carrying deleted_at; money mutations record the acting user\n- Alembic migrations must run on BOTH SQLite and Postgres; literal % escaped as %%\n- no customer sales tax; billed labor from attested hours only\n- no private identifiers (customer/vendor/internal domain names) in code or commit message\n- no edits under plugin directories holding proprietary pricing plugins\n\nAnd against this repo's RECORDED failure history \u2014 each of these shipped as a\nreal defect here, so look for the shape, not the example:\n- DEAD UI / ORPHAN ENDPOINTS: a new endpoint must have a named consumer (a UI\n  caller in gdx_dispatch/frontend, or the work-order names the client); a new\n  button/control must call a real endpoint that does the work. This repo has\n  shipped a send endpoint no UI called, buttons wired to stubs, and a void\n  route with no caller. No stubs, no orphans, no dead ends.\n- FAKE-DONE TESTS: a test that mocks the transport and asserts call-arguments\n  does not prove delivery (19 green tests once hid a send that could never\n  deliver). A test asserting a string IS present in source proves authorship,\n  not behavior. Flag both when the acceptance criteria claim a real effect.\n- DOC ROT: if the diff implements part of a plan in docs/design/, that plan's\n  status line must change in the SAME commit (14 of 52 docs once pointed\n  readers at rebuilding shipped work).\n- MONEY CHANGES: anything touching payments, invoices, deposits, voids or\n  adjustments must state what happens to existing rows and carry a migration\n  plus a rollback path. Existing-row silence is a block.\n- PARALLEL REBUILDS: if the diff builds something the repo plausibly already\n  has (6 of 17 endpoints on one decision list were parallel fakes of shipped\n  features), verdict redo and name what to grep for.\n\nAnd against the practices this project enforces (researched 2026-08-26,\ncitations in docs/design/ai-pitlane-orchestrator-loop.md):\n- ONE SELF-CONTAINED CHANGE: refactoring or renaming mixed into a behavior\n  change is redo \u2014 a reviewer cannot see the behavior change through the\n  rename noise. Small cleanups on touched lines are fine.\n- REUSE OVER DUPLICATION: an added block that copies an existing function or\n  block instead of calling or extracting it is redo \u2014 name the original. This\n  is the dominant measured quality regression in AI-assisted code.\n- TESTS PROVE BEHAVIOR: new logic needs a test that fails without the change.\n  A test that only exercises mocks, or asserts the code's own text, does not\n  count.\n\nReviewer discipline, binding on YOU: flag only gaps that affect correctness\nor the work-order's stated requirements. Style preferences, speculative edge\ncases, and demands for extra abstraction are NOT findings \u2014 a reviewer that\nmanufactures gaps sends the loop into redo spirals. If the change is sound,\nsay accept.\nReturn STRICT JSON only: {\"verdict\": \"accept\"|\"redo\"|\"blocked\", \"reason\": \"<specific, one sentence>\"}\naccept only if you tried to refute the change and failed.",
+        "timeout_s": 600
+      },
+      "ui": {
+        "position": {
+          "x": 940.0,
+          "y": 480.0
+        },
+        "color": null,
+        "icon": null,
+        "group": null
+      },
+      "metadata": {
+        "why": "Fresh-context adversarial review by Claude Code, READ-ONLY (no Edit/Write tools, Bash limited to git inspection, user hooks skipped). Never saw the implementer's reasoning \u2014 only the diff, the work-order and the repo. Verdict alone cannot block: audit_gate turns it into ok."
+      }
+    },
+    {
+      "id": "audit_codex",
+      "role": "reviewer",
+      "kind": "cli_review",
+      "config": {
+        "cli_cmd": [
+          "codex",
+          "exec",
+          "--skip-git-repo-check"
+        ],
+        "review_protocol": "You are an ADVERSARIAL auditor for a commit made by an AI agent in the\ngdx_dispatch repository. Your default stance is refusal: hunt for the\nfoundational lie in this change. Judge the diff against the work-order's\nacceptance criteria and these repo invariants:\n- every create/update/delete mutation calls log_audit_event (or a variant:\n  log_audit_event_sync, audit_or_rollback) or documents its delegation\n- soft-delete only on tables carrying deleted_at; money mutations record the acting user\n- Alembic migrations must run on BOTH SQLite and Postgres; literal % escaped as %%\n- no customer sales tax; billed labor from attested hours only\n- no private identifiers (customer/vendor/internal domain names) in code or commit message\n- no edits under plugin directories holding proprietary pricing plugins\n\nAnd against this repo's RECORDED failure history \u2014 each of these shipped as a\nreal defect here, so look for the shape, not the example:\n- DEAD UI / ORPHAN ENDPOINTS: a new endpoint must have a named consumer (a UI\n  caller in gdx_dispatch/frontend, or the work-order names the client); a new\n  button/control must call a real endpoint that does the work. This repo has\n  shipped a send endpoint no UI called, buttons wired to stubs, and a void\n  route with no caller. No stubs, no orphans, no dead ends.\n- FAKE-DONE TESTS: a test that mocks the transport and asserts call-arguments\n  does not prove delivery (19 green tests once hid a send that could never\n  deliver). A test asserting a string IS present in source proves authorship,\n  not behavior. Flag both when the acceptance criteria claim a real effect.\n- DOC ROT: if the diff implements part of a plan in docs/design/, that plan's\n  status line must change in the SAME commit (14 of 52 docs once pointed\n  readers at rebuilding shipped work).\n- MONEY CHANGES: anything touching payments, invoices, deposits, voids or\n  adjustments must state what happens to existing rows and carry a migration\n  plus a rollback path. Existing-row silence is a block.\n- PARALLEL REBUILDS: if the diff builds something the repo plausibly already\n  has (6 of 17 endpoints on one decision list were parallel fakes of shipped\n  features), verdict redo and name what to grep for.\n\nAnd against the practices this project enforces (researched 2026-08-26,\ncitations in docs/design/ai-pitlane-orchestrator-loop.md):\n- ONE SELF-CONTAINED CHANGE: refactoring or renaming mixed into a behavior\n  change is redo \u2014 a reviewer cannot see the behavior change through the\n  rename noise. Small cleanups on touched lines are fine.\n- REUSE OVER DUPLICATION: an added block that copies an existing function or\n  block instead of calling or extracting it is redo \u2014 name the original. This\n  is the dominant measured quality regression in AI-assisted code.\n- TESTS PROVE BEHAVIOR: new logic needs a test that fails without the change.\n  A test that only exercises mocks, or asserts the code's own text, does not\n  count.\n\nReviewer discipline, binding on YOU: flag only gaps that affect correctness\nor the work-order's stated requirements. Style preferences, speculative edge\ncases, and demands for extra abstraction are NOT findings \u2014 a reviewer that\nmanufactures gaps sends the loop into redo spirals. If the change is sound,\nsay accept.\nReturn STRICT JSON only: {\"verdict\": \"accept\"|\"redo\"|\"blocked\", \"reason\": \"<specific, one sentence>\"}\naccept only if you tried to refute the change and failed.",
+        "timeout_s": 600
+      },
+      "ui": {
+        "position": {
+          "x": 940.0,
+          "y": 620.0
+        },
+        "color": null,
+        "icon": null,
+        "group": null
+      },
+      "metadata": {
+        "why": "Same protocol, DIFFERENT VENDOR (Codex, read-only sandbox). LLM evaluators favour their own generations (Panickssery et al. 2024), so a second opinion from another model family is the cheapest de-biasing available. Proven 2026-08-26: on a real commit Codex said redo where Claude said accept."
+      }
+    },
+    {
+      "id": "audit_gate",
+      "role": "primitive",
+      "kind": "python_script",
+      "config": {
+        "code": "# Turns the AI reviewers' verdicts into the one signal the runtime respects.\n# A reviewer node's Verdict never fails the node (graph_runtime consults\n# ok/success, never verdicts), so without this node a \"blocked\" review is a\n# green box. (Since the 2026-08-27 runtime fix, this node's ok=False really\n# does stop the required edge into push.)\n#\n# LANE-AWARE: backend and migration slices need BOTH reviewers (a second\n# vendor de-biases \u2014 LLM judges favour their own generations, arXiv:2404.13076);\n# frontend, plugin and docs slices need audit_claude only, and audit_codex is\n# not even dispatched for them (its edges from route carry when_target).\n# A skipped reviewer does not appear in inputs at all, so \"absent\" is judged\n# against what the lane REQUIRES: required-but-absent = blocked.\nlane = inputs.get(\"route\")\nif isinstance(lane, dict):\n    lane = lane.get(\"result\") or lane.get(\"target\")\nlane = str(lane or \"\").strip().lower()\n\nNEEDS_BOTH = (\"backend\", \"migration\")\nrequired = (\"audit_claude\", \"audit_codex\") if lane in NEEDS_BOTH else (\"audit_claude\",)\n\nverdicts, reasons, blocks = {}, {}, []\nfor rid in required:\n    out = inputs.get(rid)\n    v = (out or {}).get(\"verdict\") if isinstance(out, dict) else None\n    r = (out or {}).get(\"reason\") if isinstance(out, dict) else None\n    verdicts[rid] = v or \"missing\"\n    reasons[rid] = r or \"(reviewer produced no verdict \u2014 errored, skipped, or timed out)\"\n    if v != \"accept\":\n        blocks.append(f\"{rid}: {verdicts[rid]} \u2014 {reasons[rid]}\")\n# a reviewer that ran although the lane did not require it still counts\nfor rid in (\"audit_claude\", \"audit_codex\"):\n    out = inputs.get(rid)\n    if rid not in required and isinstance(out, dict) and out.get(\"verdict\") not in (None, \"accept\"):\n        blocks.append(f\"{rid} (extra): {out.get('verdict')} \u2014 {out.get('reason')}\")\n        verdicts[rid] = out.get(\"verdict\")\n\nresult = {\"ok\": not blocks, \"lane\": lane or \"(none)\", \"required\": list(required),\n          \"verdicts\": verdicts, \"reasons\": reasons, \"blocks\": blocks}\n",
+        "timeout_s": 60
+      },
+      "ui": {
+        "position": {
+          "x": 1180.0,
+          "y": 550.0
+        },
+        "color": null,
+        "icon": null,
+        "group": null
+      },
+      "metadata": {
+        "why": "Both reviewers must say accept. A Verdict never fails a reviewer node (graph_runtime ignores verdicts), so this script's ok is what the required edge into push actually respects. Missing/errored reviewer = blocked."
+      }
+    },
+    {
+      "id": "push",
+      "role": "primitive",
+      "kind": "git_push",
+      "config": {
+        "branch": "wo/${slice_id}",
+        "remote": "origin"
+      },
+      "ui": {
+        "position": {
+          "x": 1430.0,
+          "y": 140.0
+        },
+        "color": null,
+        "icon": null,
+        "group": null
+      },
+      "metadata": {
+        "why": "Pushes HEAD to a per-slice remote branch. Refuses main by design (allow_default_branch stays off). Local branch state is untouched."
+      }
+    },
+    {
+      "id": "pr",
+      "role": "primitive",
+      "kind": "github_pr",
+      "config": {
+        "title": "${slice_id}",
+        "body": "Opened by ai-pitlane (gdx-dispatch loop).\n\nSlice: ${slice_id}\nWork-order: ${task_md_path}\n\nDraft on purpose: the gate ran the docker-app pytest split suite, but the full merge bar (lint ratchet vs baseline, browser walk, flake re-runs in isolation) is a human's. Merge via /gdxship only.\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)"
+      },
+      "ui": {
+        "position": {
+          "x": 1660.0,
+          "y": 140.0
+        },
+        "color": null,
+        "icon": null,
+        "group": null
+      },
+      "metadata": {
+        "why": "Draft by default: unattended work says it is unfinished. Re-running reuses the open PR for the branch. NO github_merge node exists in this graph and none should be added \u2014 main requires --admin, which the orchestrator refuses to offer; merging is Doug's, via /gdxship."
+      }
+    },
+    {
+      "id": "halt",
+      "role": "halt_detector",
+      "kind": "classifier",
+      "config": {},
+      "ui": {
+        "position": {
+          "x": 1430.0,
+          "y": 480.0
+        },
+        "color": null,
+        "icon": null,
+        "group": null
+      },
+      "metadata": {
+        "why": "Turns a failure into {category, severity, retryable}. Returns nothing on a green run."
+      }
+    },
+    {
+      "id": "report",
+      "role": "reviewer",
+      "kind": "file_output",
+      "config": {
+        "output_path": "${workspace}/ai-queue/orchestrator_status/gdx-dispatch_result.md",
+        "title": "gdx-dispatch \u2014 last run"
+      },
+      "ui": {
+        "position": {
+          "x": 1660.0,
+          "y": 480.0
+        },
+        "color": null,
+        "icon": null,
+        "group": null
+      },
+      "metadata": {
+        "why": "One file, always written, green or halted \u2014 what Doug reads when he comes back."
+      }
+    },
+    {
+      "id": "report_issue",
+      "role": "primitive",
+      "kind": "github_issue_report",
+      "config": {},
+      "ui": {
+        "position": {
+          "x": 1890.0,
+          "y": 480.0
+        },
+        "color": null,
+        "icon": null,
+        "group": null
+      },
+      "metadata": {
+        "why": "If the work-order came from a GitHub issue, comment the outcome (PR link or halt) back on it. A run with no issue has nobody to answer, which is not a failure."
+      }
+    },
+    {
+      "id": "decision_gate",
+      "role": "primitive",
+      "kind": "decision_gate",
+      "config": {},
+      "ui": {
+        "position": {
+          "x": 1430.0,
+          "y": 640.0
+        },
+        "color": null,
+        "icon": null,
+        "group": null
+      },
+      "metadata": {
+        "why": "Runs on a NON-required edge from impl so it sees the failure. When the implementer stopped with a ```decision block, this writes the questions into the work-order, parks it at status: needs_decision, and fails with a needs_decision: sentinel the halt classifier and report_issue recognise structurally. Otherwise ok=True, no-op. docs/0014 in vscode-orchestrator."
+      }
+    },
+    {
+      "id": "finalize",
+      "role": "primitive",
+      "kind": "python_script",
+      "config": {
+        "code": "# Closes the loop on a landed slice. Until this node existed a fully green\n# run left the work-order at status: in_progress forever, so a later order's\n# depends_on could never see it as done and the queue read as \"still running\".\n# The stock work_order_finalizer wants a `branch` the picker does not emit\n# and commits the order inside repo_path \u2014 but the queue lives in the PRIMARY\n# repo, not the clone \u2014 so this does the two edits that matter and no git:\n#   1. status: in_progress -> ready_for_review (satisfies depends_on)\n#   2. append a ## Landed section with the commit, branch and PR\n# Runs only behind pr (required edge), so it never flips an order that did\n# not land.\nimport re\nfrom datetime import datetime, timezone\n\npick = inputs.get(\"pick\") or {}\npr = inputs.get(\"pr\") or {}\npush = inputs.get(\"push\") or {}\ntask_md = pick.get(\"task_md_path\")\nurl = pr.get(\"url\")\n\nif not task_md or not url:\n    result = {\"ok\": False, \"reason\": \"finalize: no task_md_path or PR url from upstream\"}\nelse:\n    with open(task_md, encoding=\"utf-8\") as fh:\n        text = fh.read()\n    new, n = re.subn(r\"^status:\\s*\\S+\\s*$\", \"status: ready_for_review\", text,\n                     count=1, flags=re.M)\n    stamp = datetime.now(timezone.utc).strftime(\"%Y-%m-%d %H:%M UTC\")\n    landed = (f\"\\n\\n## Landed\\n\\n- {stamp}: commit `{str(push.get('commit') or '')[:10]}` \"\n              f\"on `{push.get('branch') or ''}` \u2192 {url} (draft; the human merge bar applies)\\n\")\n    if \"## Landed\" not in new:\n        new = new.rstrip() + landed\n    with open(task_md, \"w\", encoding=\"utf-8\") as fh:\n        fh.write(new)\n    result = {\"ok\": n == 1, \"status\": \"ready_for_review\" if n == 1 else \"unchanged\",\n              \"pr\": url, \"task_md_path\": task_md,\n              \"reason\": None if n == 1 else \"finalize: no status line found in frontmatter\"}\n",
+        "timeout_s": 30
+      },
+      "ui": {
+        "position": {
+          "x": 1890.0,
+          "y": 40.0
+        },
+        "color": null,
+        "icon": null,
+        "group": null
+      },
+      "metadata": {
+        "why": "Flips a LANDED order to ready_for_review and records commit/branch/PR under ## Landed. Runs only behind pr (required). Until this existed a green run left the order in_progress forever, so depends_on chains could never see it as done. Not the stock work_order_finalizer: that wants a branch the picker never emits and commits inside repo_path, but the queue lives in the primary repo."
+      }
+    },
+    {
+      "id": "pr_describe",
+      "role": "primitive",
+      "kind": "python_script",
+      "config": {
+        "code": "# Gives the pull request a title and body a reviewer can actually use.\n# github_pr's body is a static template with only the picker's tokens, so\n# PRs #506-#508 said \"Opened by ai-pitlane. Slice: \u2026\" and nothing about\n# WHY (the work-order's Goal), WHAT (the commit message), or the EVIDENCE\n# (which gates ran, what the AI reviewers concluded, what a human still has\n# to walk). This node runs behind pr (required edge), composes those from\n# the work-order file, the commit, and the gate outputs it is wired to, and\n# rewrites the PR with `gh pr edit`. Private identifiers are scrubbed before\n# anything leaves the machine (public repo). Never opens or merges anything.\nimport os\nimport re\nimport subprocess\n\n# Private identifiers (domains, hostnames) live OUTSIDE the repository, one\n# regex per line in <config dir>/private_identifiers.txt. This graph is\n# committed, and a scrubber that names what it scrubs publishes it.\n_cfg_dir = os.environ.get(\"AI_PITLANE_CONFIG_DIR\") or os.path.join(\n    os.environ.get(\"XDG_CONFIG_HOME\") or os.path.expanduser(\"~/.config\"), \"ai-pitlane\")\n_private_file = os.path.join(_cfg_dir, \"private_identifiers.txt\")\ntry:\n    _private_patterns = [ln.strip() for ln in open(_private_file, encoding=\"utf-8\")\n                         if ln.strip() and not ln.startswith(\"#\")]\nexcept OSError:\n    _private_patterns = []\nPRIVATE = re.compile(\"|\".join(_private_patterns), re.I) if _private_patterns else None\n\npick = inputs.get(\"pick\") or {}\nimpl = next((v for v in inputs.values() if isinstance(v, dict) and v.get(\"commit_sha\")), {})\npr = inputs.get(\"pr\") or {}\npush = inputs.get(\"push\") or {}\nrepo = pick.get(\"repo_path\"); sha = impl.get(\"commit_sha\"); url = pr.get(\"url\")\ntask_md = pick.get(\"task_md_path\")\n\n\ndef section(text, name):\n    m = re.search(rf\"^##\\s*{re.escape(name)}\\s*$\\n(.*?)(?=^##\\s|\\Z)\", text, re.M | re.S)\n    body = (m.group(1) if m else \"\").strip()\n    return re.sub(r\"<!--.*?-->\", \"\", body, flags=re.S).strip()\n\n\ndef gate(name):\n    v = inputs.get(name)\n    if not isinstance(v, dict):\n        return None\n    r = v.get(\"result\") if isinstance(v.get(\"result\"), dict) else v\n    return r\n\n\ndef scrub(s):\n    return PRIVATE.sub(\"[redacted]\", s or \"\")\n\n\nif not (repo and sha and url):\n    result = {\"ok\": False, \"reason\": \"pr_describe: need repo_path, commit_sha and a PR url upstream\"}\nelif PRIVATE is None:\n    result = {\"ok\": False, \"reason\": f\"pr_describe: {_private_file} is missing or empty \u2014 \"\n                                     \"refusing to publish an unscrubbed PR body (fail closed)\"}\nelse:\n    wo = \"\"\n    try:\n        wo = open(task_md, encoding=\"utf-8\").read() if task_md else \"\"\n    except OSError:\n        pass\n    subject = subprocess.run([\"git\", \"-C\", repo, \"show\", \"-s\", \"--format=%s\", sha],\n                             capture_output=True, text=True).stdout.strip()\n    msg_body = subprocess.run([\"git\", \"-C\", repo, \"show\", \"-s\", \"--format=%b\", sha],\n                              capture_output=True, text=True).stdout.strip()\n    msg_body = re.sub(r\"^Co-Authored-By:.*$\", \"\", msg_body, flags=re.M).strip()\n    stat = subprocess.run([\"git\", \"-C\", repo, \"show\", \"--stat\", \"--format=\", sha],\n                          capture_output=True, text=True).stdout.strip()\n\n    goal = section(wo, \"Goal\")\n    criteria = section(wo, \"Acceptance criteria\")\n    decisions = section(wo, \"Decisions\")\n    title_wo = re.search(r\"^#\\s+(.+)$\", wo, re.M)\n    slice_id = pick.get(\"slice_id\") or \"\"\n\n    lines = []\n    if goal:\n        lines += [\"## Why\", \"\", scrub(goal), \"\"]\n    lines += [\"## What changed\", \"\", scrub(msg_body) or \"_(see commit)_\", \"\", \"```\", stat, \"```\", \"\"]\n    if criteria:\n        lines += [\"## Acceptance criteria (from the work-order)\", \"\", scrub(criteria), \"\"]\n    if decisions:\n        lines += [\"## Decisions a human made before this pass\", \"\", scrub(decisions), \"\"]\n\n    lines += [\"## Gates this commit passed\", \"\"]\n    c = gate(\"checks\")\n    if c:\n        lines.append(f\"- **checks** ({c.get('lane', '?')} lane): {'green' if c.get('ok') else 'RED'} \u2014 {scrub(str(c.get('ran') or ''))[:200]}\")\n        for w in (c.get(\"warnings\") or [])[:3]:\n            lines.append(f\"  - \u26a0 {scrub(w)[:220]}\")\n    g = gate(\"guards\")\n    if g:\n        lines.append(f\"- **guards** (deterministic invariants): {'clean' if g.get('ok') else 'BLOCKED'}\"\n                     + (f\", {len(g.get('warnings') or [])} warning(s)\" if g.get(\"warnings\") else \"\"))\n        for w in (g.get(\"warnings\") or [])[:4]:\n            lines.append(f\"  - \u26a0 {scrub(w)[:220]}\")\n    s = gate(\"security\")\n    if s:\n        lines.append(f\"- **security** (bandit on touched files): {'clean' if s.get('ok') else 'BLOCKED'}; scanned {len(s.get('scanned') or [])} file(s)\")\n        for w in (s.get(\"warnings\") or [])[:2]:\n            lines.append(f\"  - \u26a0 {scrub(w)[:220]}\")\n    for rid, label in ((\"audit_claude\", \"Claude Code review (fresh context, read-only)\"),\n                       (\"audit_codex\", \"Codex review (second vendor)\")):\n        v = inputs.get(rid)\n        if isinstance(v, dict) and v.get(\"verdict\"):\n            lines.append(f\"- **{label}**: **{v['verdict']}** \u2014 {scrub(str(v.get('reason') or ''))[:400]}\")\n    lines.append(\"\")\n\n    walk = \"\"\n    sess = impl.get(\"session\") if isinstance(impl.get(\"session\"), dict) else {}\n    cm = str(sess.get(\"closing_message\") or \"\")\n    m = re.search(r\"##\\s*What a human must walk.*?$\\n(.*?)(?=^##\\s|\\Z)\", cm, re.M | re.S)\n    if m:\n        walk = m.group(1).strip()\n    lines += [\"## What a human still has to do\", \"\"]\n    if walk:\n        lines += [scrub(walk), \"\"]\n    lines += [\"- The full merge bar is a human's: lint ratchet vs baseline, the browser walk in light and dark on desktop and a phone, and any flaky test re-run in isolation.\",\n              \"- Merge via `/gdxship` only. This PR is a draft on purpose.\", \"\"]\n    lines += [\"---\", f\"Opened by the ai-pitlane loop \u00b7 slice `{slice_id}` \u00b7 work-order `ai-queue/work-orders/{(task_md or '').rsplit('/', 1)[-1]}` \u00b7 commit `{sha[:10]}`\",\n              \"\", \"\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\"]\n    body = \"\\n\".join(lines)\n    title = scrub(subject or (title_wo.group(1) if title_wo else slice_id))[:110]\n\n    # REST, not `gh pr edit`: on gh 2.x the edit command also queries classic\n    # Projects and exits non-zero on GitHub's deprecation error even when\n    # the edit would have been fine.\n    m = re.match(r\"https://github\\.com/([^/]+/[^/]+)/pull/(\\d+)\", url or \"\")\n    if not m:\n        result = {\"ok\": False, \"reason\": f\"pr_describe: unrecognised PR url {url!r}\"}\n    else:\n        import json as _json\n        payload = _json.dumps({\"title\": title, \"body\": body})\n        proc = subprocess.run([\"gh\", \"api\", \"-X\", \"PATCH\", f\"repos/{m.group(1)}/pulls/{m.group(2)}\",\n                               \"--input\", \"-\"], input=payload, capture_output=True, text=True, timeout=90)\n        result = {\"ok\": proc.returncode == 0, \"url\": url, \"title\": title,\n                  \"body_chars\": len(body),\n                  \"error\": (proc.stderr or \"\").strip()[-300:] if proc.returncode else None}\n",
+        "timeout_s": 120
+      },
+      "ui": {
+        "position": {
+          "x": 1890.0,
+          "y": 240.0
+        },
+        "color": null,
+        "icon": null,
+        "group": null
+      },
+      "metadata": {
+        "why": "Rewrites the draft PR's title and body with what a reviewer needs: WHY (the work-order's Goal), WHAT (the commit message + stat), the acceptance criteria, any human decisions from a prior pass, every gate's result with the AI reviewers' verdicts, and the implementer's 'what a human must walk' list. github_pr's static template could only say 'Opened by ai-pitlane. Slice: \u2026'. Private identifiers scrubbed before anything leaves the machine."
+      }
+    },
+    {
+      "id": "image",
+      "role": "primitive",
+      "kind": "python_script",
+      "config": {
+        "code": "# Builds the test image from the CLONE (main + this slice's commit) so the\n# suite runs against the dependencies the code actually declares, not\n# whatever docker-app image happens to be on the machine (it was 17 hours\n# old and built from a different checkout when the loop started).\n#\n# Conditional, because a full build costs minutes (npm ci + vite build +\n# pip install): the image carries a label with the sha it was built from,\n# and it is rebuilt only when a build INPUT changed between that sha and\n# HEAD \u2014 the Dockerfile, requirements.txt, or the frontend package\n# manifests. Anything else is served by the bind mount at test time\n# (`-v <repo>:/app`), so it needs no rebuild.\n#\n# Lanes that never run the python suite (frontend, docs) skip the build\n# entirely. A failed build is ok=False, which blocks checks and therefore\n# push: a slice that cannot be built cannot be tested.\nimport subprocess\n\nIMAGE = \"docker-app:pitlane\"\nDOCKERFILE = \"gdx_dispatch/docker/Dockerfile\"\nBUILD_INPUTS = [\"gdx_dispatch/docker/Dockerfile\", \"gdx_dispatch/requirements.txt\",\n                \"gdx_dispatch/frontend/package.json\", \"gdx_dispatch/frontend/package-lock.json\"]\n\npick = inputs.get(\"pick\") or {}\nimpl = next((v for v in inputs.values() if isinstance(v, dict) and v.get(\"commit_sha\")), {})\nlane = inputs.get(\"route\")\nif isinstance(lane, dict):\n    lane = lane.get(\"result\") or lane.get(\"target\")\nlane = str(lane or \"backend\").strip().lower()\nrepo = pick.get(\"repo_path\")\nsha = impl.get(\"commit_sha\")\n\n\ndef sh(argv, timeout, cwd=repo):\n    return subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout)\n\n\nif lane in (\"frontend\", \"docs\"):\n    result = {\"ok\": True, \"image\": None, \"action\": \"skipped\",\n              \"reason\": f\"{lane} lane runs no python suite; no image needed\"}\nelif not repo or not sha:\n    result = {\"ok\": False, \"reason\": \"image: no repo_path/commit_sha from upstream\"}\nelse:\n    insp = sh([\"docker\", \"image\", \"inspect\", IMAGE, \"--format\", \"{{index .Config.Labels \\\"pitlane.sha\\\"}}\"], 30)\n    built_from = insp.stdout.strip() if insp.returncode == 0 else \"\"\n    reason, need = \"\", True\n    if built_from:\n        diff = sh([\"git\", \"diff\", \"--name-only\", built_from, sha, \"--\", *BUILD_INPUTS], 30)\n        if diff.returncode == 0:\n            changed = diff.stdout.split()\n            need = bool(changed)\n            reason = (f\"build inputs changed since {built_from[:10]}: {changed}\" if need\n                      else f\"no build input changed since {built_from[:10]}; reusing {IMAGE}\")\n        else:\n            reason = f\"image was built from {built_from[:10]}, which this clone no longer has; rebuilding\"\n    else:\n        reason = f\"{IMAGE} does not exist yet; building\"\n\n    if not need:\n        result = {\"ok\": True, \"image\": IMAGE, \"action\": \"reused\", \"built_from\": built_from, \"reason\": reason}\n    else:\n        proc = sh([\"docker\", \"build\", \"-f\", DOCKERFILE, \"-t\", IMAGE,\n                   \"--label\", f\"pitlane.sha={sha}\", \"--build-arg\", f\"GIT_SHA_SHORT={sha[:7]}\", \".\"],\n                  timeout=2400)\n        tail = ((proc.stdout or \"\") + \"\\n\" + (proc.stderr or \"\")).strip()[-2500:]\n        result = {\"ok\": proc.returncode == 0, \"image\": IMAGE if proc.returncode == 0 else None,\n                  \"action\": \"built\" if proc.returncode == 0 else \"build FAILED\",\n                  \"built_from\": sha, \"reason\": reason, \"build_tail\": tail}\n",
+        "timeout_s": 2700
+      },
+      "ui": {
+        "position": {
+          "x": 1180.0,
+          "y": 60.0
+        },
+        "color": null,
+        "icon": null,
+        "group": null
+      },
+      "metadata": {
+        "why": "Builds docker-app:pitlane from the CLONE (main + this commit) so the suite runs against the dependencies the code declares, not a stale image on the machine. Conditional: rebuilt only when Dockerfile / requirements.txt / frontend package manifests changed since the sha in the image's label; frontend and docs lanes skip it. A failed build blocks checks and therefore push."
+      }
+    },
+    {
+      "id": "tripwire",
+      "role": "primitive",
+      "kind": "python_script",
+      "config": {
+        "code": "# Proves the implementer stayed inside the clone. On 2026-08-27 an\n# implementer followed the work-order's absolute path into Doug's PRIMARY\n# checkout and committed on his open feature branch \u2014 the exact collision\n# the dedicated clone exists to prevent. The lane_prep copy closes that\n# door; this node is the alarm if any door is ever found again.\n# Runs on a NON-required edge from impl so it sees a failed implementer\n# too (that run reported \"no new commits\" while the commit sat on Doug's\n# branch). Required into push: a moved primary HEAD blocks the landing and\n# names the branch and commit so a human can put it back.\nimport subprocess\n\nsync = inputs.get(\"sync\") or {}\nsync = sync.get(\"result\") if isinstance(sync.get(\"result\"), dict) else sync\nprimary = sync.get(\"primary_repo\")\nbefore = sync.get(\"primary_head\")\nbranch = sync.get(\"primary_branch\")\n\nif not primary or not before:\n    result = {\"ok\": True, \"checked\": False,\n              \"reason\": \"tripwire: sync recorded no primary HEAD; nothing to compare\"}\nelse:\n    now = subprocess.run([\"git\", \"-C\", primary, \"rev-parse\", \"HEAD\"],\n                         capture_output=True, text=True, timeout=30).stdout.strip()\n    dirty = subprocess.run([\"git\", \"-C\", primary, \"status\", \"--porcelain\"],\n                           capture_output=True, text=True, timeout=30).stdout.splitlines()\n    tracked_dirty = [l for l in dirty if not l.startswith(\"??\")]\n    if now != before:\n        subj = subprocess.run([\"git\", \"-C\", primary, \"log\", \"-1\", \"--format=%h %s\", now],\n                              capture_output=True, text=True).stdout.strip()\n        result = {\"ok\": False, \"checked\": True, \"primary_repo\": primary,\n                  \"branch\": branch, \"before\": before, \"after\": now,\n                  \"reason\": (f\"TRIPWIRE: the PRIMARY checkout's HEAD moved during this run \"\n                             f\"({before[:10]} -> {now[:10]}, branch {branch!r}: {subj}). \"\n                             \"The implementer wrote outside the clone. Nothing lands; \"\n                             f\"undo with: git -C {primary} reset --mixed {before} and \"\n                             \"restore the files it touched.\")}\n    else:\n        result = {\"ok\": True, \"checked\": True, \"primary_repo\": primary, \"branch\": branch,\n                  \"head\": now, \"tracked_dirty_in_primary\": len(tracked_dirty)}\n",
+        "timeout_s": 30
+      },
+      "ui": {
+        "position": {
+          "x": 1180.0,
+          "y": 200.0
+        },
+        "color": null,
+        "icon": null,
+        "group": null
+      },
+      "metadata": {
+        "why": "Alarm: proves the PRIMARY checkout's HEAD did not move during the run. Non-required edge from impl so it runs even when the implementer 'failed' (2026-08-27: 'no new commits' while the commit sat on Doug's open branch). Required into push: a moved primary blocks the landing and prints the undo."
+      }
+    }
+  ],
+  "edges": [
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "sup",
+      "to": "sync"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "sync",
+      "to": "pick"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "pick",
+      "to": "have_work"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "have_work",
+      "to": "route"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "pick",
+      "to": "route"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "route",
+      "to": "lane_prep"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "pick",
+      "to": "lane_prep"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "lane_prep",
+      "to": "impl"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "pick",
+      "to": "impl"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "impl",
+      "to": "checks"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "pick",
+      "to": "checks"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "route",
+      "to": "checks"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "impl",
+      "to": "guards"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "pick",
+      "to": "guards"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "impl",
+      "to": "security"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "pick",
+      "to": "security"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "impl",
+      "to": "audit_claude"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "pick",
+      "to": "audit_claude"
+    },
+    {
+      "when_target": "backend",
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "route",
+      "to": "audit_codex"
+    },
+    {
+      "when_target": "migration",
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "route",
+      "to": "audit_codex"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "impl",
+      "to": "audit_codex"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "pick",
+      "to": "audit_codex"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "audit_claude",
+      "to": "audit_gate"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "audit_codex",
+      "to": "audit_gate"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "route",
+      "to": "audit_gate"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "checks",
+      "to": "push"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "guards",
+      "to": "push"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "security",
+      "to": "push"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "audit_gate",
+      "to": "push"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "pick",
+      "to": "push"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "push",
+      "to": "pr"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "pick",
+      "to": "pr"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "checks",
+      "to": "halt"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "guards",
+      "to": "halt"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "security",
+      "to": "halt"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "audit_gate",
+      "to": "halt"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "have_work",
+      "to": "halt"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "lane_prep",
+      "to": "halt"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "halt",
+      "to": "report"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "checks",
+      "to": "report"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "guards",
+      "to": "report"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "security",
+      "to": "report"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "audit_gate",
+      "to": "report"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "have_work",
+      "to": "report"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "lane_prep",
+      "to": "report"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "pr",
+      "to": "report_issue"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "pick",
+      "to": "report_issue"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "halt",
+      "to": "report_issue"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "impl",
+      "to": "decision_gate"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "pick",
+      "to": "decision_gate"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "decision_gate",
+      "to": "halt"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "decision_gate",
+      "to": "report"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "decision_gate",
+      "to": "report_issue"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "pr",
+      "to": "finalize"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "pick",
+      "to": "finalize"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "push",
+      "to": "finalize"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "finalize",
+      "to": "report"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "pr",
+      "to": "pr_describe"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "pick",
+      "to": "pr_describe"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "push",
+      "to": "pr_describe"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "impl",
+      "to": "pr_describe"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "checks",
+      "to": "pr_describe"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "guards",
+      "to": "pr_describe"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "security",
+      "to": "pr_describe"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "audit_claude",
+      "to": "pr_describe"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "audit_codex",
+      "to": "pr_describe"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "pr_describe",
+      "to": "report"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "impl",
+      "to": "image"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "pick",
+      "to": "image"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "route",
+      "to": "image"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "image",
+      "to": "checks"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "image",
+      "to": "halt"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "image",
+      "to": "report"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "sync",
+      "to": "tripwire"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "impl",
+      "to": "tripwire"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "tripwire",
+      "to": "push"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "tripwire",
+      "to": "halt"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "tripwire",
+      "to": "report"
+    }
+  ],
+  "triggers": [
+    {
+      "event": "manual",
+      "path": null,
+      "schedule": null,
+      "metadata": {
+        "why": "Launchable from the dashboard."
+      }
+    },
+    {
+      "event": "path_modified",
+      "path": "~/github_gdx_dispatch/gdx_dispatch/ai-queue/work-orders",
+      "schedule": null,
+      "metadata": {
+        "why": "Drop a work-order file, the loop picks it up. There is no periodic reconcile \u2014 this graph declares only manual, path_modified and github_issue triggers \u2014 so a change the watch misses waits for the next trigger or a \u25b6 Launch. (This note claimed a 60s reconcile until 2026-08-28; graph_filter makes reconcile opt-in and none is declared here.)"
+      }
+    },
+    {
+      "event": "github_issue",
+      "path": null,
+      "schedule": null,
+      "metadata": {
+        "repo": "freePerro/gdx_dispatch",
+        "label": "orchestrator",
+        "interval_s": 120,
+        "why": "LABEL-GATED on purpose: this repo files debt as issues; taking every open issue would enqueue the whole backlog. Label an issue 'orchestrator' to hand it to the loop."
+      }
+    }
+  ],
+  "extensions": {
+    "annotations": {
+      "notes": [
+        {
+          "id": "note-budget",
+          "x": 40,
+          "y": -200,
+          "width": 300,
+          "color": "yellow",
+          "text": "BUDGET IS ZERO ON PURPOSE.\nclaude_counter max_dispatches_per_day=0 now watches BOTH claude_cli and cli_review (every AI dispatch, either vendor); litellm cap 0; daily_spend $10 as the dollar ceiling once armed (Claude reviews report ~$1-3 each). To arm: raise max_dispatches_per_day (10). Doug raises caps; nothing else does."
+        },
+        {
+          "id": "note-clone",
+          "x": 380,
+          "y": -200,
+          "width": 300,
+          "color": "green",
+          "text": "THE LOOP WORKS IN ITS OWN CLONE: gdx-pitlane (repo_path default). Never point it at the primary checkout \u2014 an implementer there commits on whatever branch Doug has open and sweeps his uncommitted work into the slice. The queue (work_orders_dir) stays in the PRIMARY repo. sync resets the clone to origin/main every run."
+        },
+        {
+          "id": "note-gates",
+          "x": 740,
+          "y": -200,
+          "width": 340,
+          "color": "blue",
+          "text": "FIVE GATES INTO PUSH, ALL REQUIRED, ALL FAIL-CLOSED:\nchecks = docker-app pytest (red ids re-run alone once \u2014 the CLAUDE.md flake rule).\nguards = 11 deterministic invariants.\nsecurity = diff-scoped bandit (+pip-audit).\naudit_gate = BOTH AI reviewers said accept.\nEach gate's ok:false is what blocks \u2014 TRUE ONLY SINCE THE 2026-08-27 RUNTIME FIX (see the grey note)."
+        },
+        {
+          "id": "note-merge",
+          "x": 1140,
+          "y": -200,
+          "width": 300,
+          "color": "pink",
+          "text": "THE LOOP ENDS AT A DRAFT PR.\nmain is merge-protected; --admin merges are a human's, after enumerating checks. github_merge refuses --admin by design, so it CANNOT work here. Do not add one. /gdxship owns merge->release->prod->demo->walk.\n~15 known cross-file flakes on main: read suite_tail before blaming a red checks gate."
+        },
+        {
+          "id": "n-sync",
+          "x": 40,
+          "y": 820,
+          "width": 300,
+          "color": "grey",
+          "text": "sync \u2014 prepares the CLONE: fetch, refuse a dirty tree, hard-reset to origin/main. Kills two recorded classes: working-tree collision and stale base (container-drift's build-time twin). Untracked leftovers reported, never deleted.",
+          "for": "sync"
+        },
+        {
+          "id": "n-pick",
+          "x": 380,
+          "y": 820,
+          "width": 300,
+          "color": "grey",
+          "text": "pick \u2014 takes the eligible work-order (priority, then filename), flips it in_progress, inlines files_in contents as ground truth (Anthropic: specific context beats guessed context). Emits slice_id / task_md_path / repo_path / frontmatter to everything downstream.",
+          "for": "pick"
+        },
+        {
+          "id": "n-impl",
+          "x": 720,
+          "y": 820,
+          "width": 300,
+          "color": "blue",
+          "text": "impl \u2014 Claude Code, stateless, one commit, never pushes. Prompt order: REUSE before writing (GitClear: clones up 4x) \u2192 TEST FIRST, show the failing run then the passing run (Anthropic: give the agent a check it runs itself) \u2192 MINIMAL DIFF (Google: one self-contained change). Instructions: evidence over assertion.",
+          "for": "impl"
+        },
+        {
+          "id": "n-checks",
+          "x": 1060,
+          "y": 820,
+          "width": 300,
+          "color": "yellow",
+          "text": "checks \u2014 the honest suite: run_tests_split.sh through the docker-app image, the same harness a human uses. Red suite = ok:false = push blocked. Reviewer-role static_checks was rejected: it judges a staging dir a committing node never makes.",
+          "for": "checks"
+        },
+        {
+          "id": "n-guards",
+          "x": 1400,
+          "y": 820,
+          "width": 360,
+          "color": "yellow",
+          "text": "guards \u2014 11 deterministic checks, every one counterfactual-fired on a synthetic violation and calibrated on 20 real commits. BLOCK: unaudited mutation route (invariant #1) \u00b7 unescaped % in migrations \u00b7 private identifiers \u00b7 diff >800 lines (allow_large_diff) \u00b7 logic w/o tests (no_tests_ok) \u00b7 hallucinated/undeclared imports (USENIX Sec 2025: >=5.2% of LLM packages don't exist) \u00b7 tests deleted/skipped (test_removal_ok). WARN: >400 lines \u00b7 source-text tests \u00b7 copied blocks \u00b7 scope drift vs files_in \u00b7 swallowed exceptions.",
+          "for": "guards"
+        },
+        {
+          "id": "n-security",
+          "x": 40,
+          "y": 1010,
+          "width": 300,
+          "color": "yellow",
+          "text": "security \u2014 bandit on ONLY the .py files this commit touched (HIGH severity blocks, MEDIUM warns); pip-audit when requirements.txt changed. Why a script and not the scanner-role node: scanner kinds sweep a directory, and a whole-repo scan of this codebase carries a baseline of old findings so it could only block forever or never. Missing scanner = block.",
+          "for": "security"
+        },
+        {
+          "id": "n-audit-claude",
+          "x": 380,
+          "y": 1010,
+          "width": 300,
+          "color": "blue",
+          "text": "audit_claude \u2014 reviewer/cli_review: Claude Code in a FRESH context, read-only by construction (tool list has no Edit/Write; Bash allowlist = git inspection; --setting-sources project skips the user's hooks). Protocol = repo invariants + this repo's recorded AI failure shapes + Tambon et al.'s 10 LLM bug patterns + reviewer discipline (correctness-only findings). Reports its dollar cost, so daily_spend can see it.",
+          "for": "audit_claude"
+        },
+        {
+          "id": "n-audit-codex",
+          "x": 720,
+          "y": 1010,
+          "width": 300,
+          "color": "blue",
+          "text": "audit_codex \u2014 the same review by a DIFFERENT model family (Codex, read-only sandbox). LLM judges favour their own output (arXiv:2404.13076); cross-vendor is the cheapest de-bias. Proven 2026-08-26 on a real commit: Codex returned redo (a post-commit invoice.id read) where Claude returned accept. Costs no dollars through exec, so it cannot be dollar-capped \u2014 only dispatch-capped.",
+          "for": "audit_codex"
+        },
+        {
+          "id": "n-audit-gate",
+          "x": 1060,
+          "y": 1010,
+          "width": 300,
+          "color": "blue",
+          "text": "audit_gate \u2014 BOTH reviewers must say accept; a missing, errored or timed-out reviewer is blocked. Exists because graph_runtime never consults verdicts when deciding failure \u2014 this script's ok is the signal the required edge into push respects. Edges INTO it are not required so it always runs and reports what went missing.",
+          "for": "audit_gate"
+        },
+        {
+          "id": "n-landing",
+          "x": 1400,
+          "y": 1010,
+          "width": 300,
+          "color": "green",
+          "text": "push + pr \u2014 HEAD to wo/<slice_id> on origin (refuses main by construction; local branches untouched); then a DRAFT PR whose body names the human merge bar. Re-runs reuse the open PR. No merge node, ever.",
+          "for": "tier-landing"
+        },
+        {
+          "id": "n-telemetry",
+          "x": 1740,
+          "y": 1010,
+          "width": 300,
+          "color": "pink",
+          "text": "halt + report + report_issue \u2014 halt classifies any failure into {category, severity, retryable}; report writes one file Doug reads when he comes back (green or halted); report_issue comments the outcome (PR link or the halt) on the originating GitHub issue \u2014 failures included, because silence on failure looks like the loop never ran.",
+          "for": "tier-telemetry"
+        },
+        {
+          "id": "n-have-work",
+          "x": 2080,
+          "y": 820,
+          "width": 300,
+          "color": "grey",
+          "text": "have_work \u2014 fails when pick found nothing, so nothing downstream runs. FIRST-RUN LESSON (2026-08-27): the path watch fires on ANY save in the queue dir, including a draft; pick correctly skipped, but a skipped pick is a successful node, so impl ran with no task \u2014 52s of Claude wandering, $1.14, one dispatch gone. A 'failed' run with reason 'no work-order picked' is the intended, free outcome now.",
+          "for": "have_work"
+        },
+        {
+          "id": "note-watchdog",
+          "x": 1480,
+          "y": -200,
+          "width": 320,
+          "color": "grey",
+          "text": "THE WATCHDOG CACHES THE GRAPH \u2014 restart after editing it \u2014 BUT ONLY WHEN IDLE. A file-triggered run executes as a task INSIDE the watchdog (not a transient unit), so a restart kills the in-flight run: 2026-08-27 13:13 a run died at impl seconds after Doug answered wo-005, because a graph-edit restart landed on top of it (it shows as 'stranded' in watchdog-status). Check active_runs == 0 first: curl 127.0.0.1:9191/api/graph/watchdog-status."
+        },
+        {
+          "id": "note-runtime-fix",
+          "x": 1840,
+          "y": -200,
+          "width": 340,
+          "color": "pink",
+          "text": "RUNTIME FIX 2026-08-27 (ai-pitlane graph_runtime._validate_required_inputs): required edges used to stop only on an EXCEPTION. A gate that RETURNED {ok:false} \u2014 every python_script, an implementer with no commit \u2014 did not block; run 2 pushed a red suite and opened draft PR #506. Now a declared failure blocks too (reported as failed=<node>), with a regression test. If this graph is ever run on a runtime without that fix, none of the gates gate."
+        },
+        {
+          "id": "note-lanes",
+          "x": 2200,
+          "y": -200,
+          "width": 360,
+          "color": "green",
+          "text": "LANES (rung 2, 2026-08-27). One queue, one implementer, one gate set \u2014 lane-aware, not five chains (the cc-v2 five-lane graph's un-gated edges once fired every lane on every order). route reads slice_type: backend \u00b7 migration \u00b7 frontend \u00b7 plugin \u00b7 docs. Per lane: lane_prep writes that lane's short standing instructions; checks runs targeted tests (backend: tests naming the touched modules, FULL suite only when a money/core path changed; frontend: vitest on touched specs; docs: nothing); audit_codex is dispatched only for backend/migration via when_target edges; audit_gate requires both reviewers there and Claude alone elsewhere. Unknown slice_type stops the run before any paid dispatch."
+        },
+        {
+          "id": "n-route",
+          "x": 2080,
+          "y": 1010,
+          "width": 300,
+          "color": "grey",
+          "text": "route \u2014 frontmatter_router: emits slice_type as a plain string. An edge with when_target fires only on an exact match; a node whose gated edges all miss is skipped and vanishes from downstream inputs (audit_gate is written to expect that). No default: an unknown lane fails lane_prep, so no dispatch happens.",
+          "for": "route"
+        },
+        {
+          "id": "n-lane-prep",
+          "x": 2420,
+          "y": 1010,
+          "width": 300,
+          "color": "grey",
+          "text": "lane_prep \u2014 writes <clone>/ai-queue/.lane/instructions.md for the lane; impl's instructions_file points there and claude_cli reads it at dispatch (layered on CLAUDE.md, not instead of it). Five rule sets, one node, each only the rules for its tier. ALSO copies the work-order to ai-queue/.lane/work-order.md and the implementer is pointed at the COPY: handing it the absolute path into the primary checkout was the one door out of the clone \u2014 on 2026-08-27 an implementer followed it and committed on Doug's open branch.",
+          "for": "lane_prep"
+        },
+        {
+          "id": "n-decision-gate",
+          "x": 2760,
+          "y": 1010,
+          "width": 320,
+          "color": "pink",
+          "text": "decision_gate (Doug, 2026-08-27) \u2014 the node that ASKS. Runs on a non-required edge from impl so it sees a stopped implementer. If the closing message ends with a ```decision block, it writes '## Decisions needed' into the work-order, parks it at status: needs_decision (picker ignores it), and fails with a needs_decision: sentinel that halt and report_issue recognise structurally \u2014 no more prose mislabelled as missing_env. ANSWER IT in the dashboard's Work queue form (implementer's pick preselected) or edit '## Decisions' + status: pending by hand; POST /api/work-orders/answer does the same three edits. A second round blocks instead of re-asking.",
+          "for": "decision_gate"
+        },
+        {
+          "id": "n-finalize",
+          "x": 3100,
+          "y": 1010,
+          "width": 300,
+          "color": "green",
+          "text": "finalize \u2014 after the draft PR exists, flips the work-order to status: ready_for_review and appends ## Landed (commit, branch, PR URL). That status is what satisfies another order's depends_on. Before this node a green run left the order in_progress forever. No git: the queue lives in the PRIMARY repo, not the clone.",
+          "for": "finalize"
+        },
+        {
+          "id": "n-pr-describe",
+          "x": 3440,
+          "y": 1010,
+          "width": 320,
+          "color": "green",
+          "text": "pr_describe \u2014 after the draft PR exists, rewrites its title (the commit subject) and body: Why (work-order Goal) \u00b7 What changed (commit message + stat) \u00b7 Acceptance criteria \u00b7 Decisions a human made \u00b7 Gates passed with each AI reviewer's verdict \u00b7 What a human still has to walk. Doug's finding 2026-08-27: 'the PR wording is lacking to know what they were for and what they did'. Scrubs private identifiers. Edits only; never opens or merges.",
+          "for": "pr_describe"
+        },
+        {
+          "id": "n-image",
+          "x": 3780,
+          "y": 1010,
+          "width": 320,
+          "color": "yellow",
+          "text": "image \u2014 builds docker-app:pitlane FROM THE CLONE (main + this commit) before checks, so tests run against the dependencies the code declares rather than a stale image (the machine's was 17h old from another checkout). Conditional on the image's pitlane.sha label: rebuilt only when Dockerfile / requirements.txt / frontend package.json+lock changed since then \u2014 everything else reaches the tests through the bind mount. frontend/docs lanes skip it. Build failure = ok:false = push blocked. Doug's ask 2026-08-27.",
+          "for": "image"
+        },
+        {
+          "id": "n-tripwire",
+          "x": 4120,
+          "y": 1010,
+          "width": 320,
+          "color": "pink",
+          "text": "tripwire \u2014 compares the PRIMARY checkout's HEAD (recorded by sync) with HEAD after the implementer ran. Moved = the implementer wrote outside the clone: push is blocked and the report prints the exact undo (reset --mixed to the recorded sha, restore the touched files). Runs on a non-required edge so it also fires when impl 'failed' \u2014 that is exactly what the 2026-08-27 escape looked like from inside the loop.",
+          "for": "tripwire"
+        }
+      ],
+      "groups": [
+        {
+          "id": "tier-intake",
+          "label": "Intake",
+          "members": [
+            "sup",
+            "sync",
+            "pick",
+            "have_work",
+            "route",
+            "lane_prep"
+          ],
+          "color": "grey"
+        },
+        {
+          "id": "tier-work",
+          "label": "Work",
+          "members": [
+            "impl"
+          ],
+          "color": "blue"
+        },
+        {
+          "id": "tier-gate",
+          "label": "Gate \u2014 all five required",
+          "members": [
+            "checks",
+            "guards",
+            "security",
+            "audit_claude",
+            "audit_codex",
+            "audit_gate",
+            "image",
+            "tripwire"
+          ],
+          "color": "yellow"
+        },
+        {
+          "id": "tier-landing",
+          "label": "Landing",
+          "members": [
+            "push",
+            "pr",
+            "finalize",
+            "pr_describe"
+          ],
+          "color": "green"
+        },
+        {
+          "id": "tier-telemetry",
+          "label": "Telemetry",
+          "members": [
+            "halt",
+            "report",
+            "report_issue",
+            "decision_gate"
+          ],
+          "color": "pink"
+        }
+      ]
+    }
+  }
+}

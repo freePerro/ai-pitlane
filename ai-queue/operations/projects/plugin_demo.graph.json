@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "project": {
+    "name": "plugin_demo",
+    "display_name": "Plugin Demo (router widget)",
+    "description": "Demonstrates every plugin role + the router_rule_based custom widget. Not meant for runtime use — a visual reference for the dashboard's edit surface."
+  },
+  "budget": {
+    "enforcers": [
+      {"kind": "litellm",        "config": {"daily_usd_cap": 0.0, "mode": "hard"}},
+      {"kind": "claude_counter", "config": {"max_dispatches_per_day": 0}}
+    ]
+  },
+  "nodes": [
+    {"id": "sup_1",   "role": "supervisor",       "kind": "deterministic_python", "config": {}, "ui": {"position": {"x": 60,  "y": 100}}},
+    {"id": "route_1", "role": "router",           "kind": "rule_based",           "config": {
+        "rules": [
+          {"match": {"type": "file_glob", "value": "**/*.c"}, "target": "claude_cli"},
+          {"match": {"type": "tag",       "value": "language:c"}, "target": "claude_cli"}
+        ],
+        "default_target": "gemma_local"
+     }, "ui": {"position": {"x": 320, "y": 100}}},
+    {"id": "impl_c",  "role": "implementer",      "kind": "claude_cli",           "config": {}, "ui": {"position": {"x": 580, "y": 40}}},
+    {"id": "impl_g",  "role": "implementer",      "kind": "gemma_local",          "config": {}, "ui": {"position": {"x": 580, "y": 160}}},
+    {"id": "rev_1",   "role": "reviewer",         "kind": "local_ai",             "config": {}, "ui": {"position": {"x": 840, "y": 100}}}
+  ],
+  "edges": [
+    {"from": "sup_1",  "to": "route_1"},
+    {"from": "route_1","to": "impl_c", "when_target": "claude_cli"},
+    {"from": "route_1","to": "impl_g", "when_target": "gemma_local"},
+    {"from": "impl_c", "to": "rev_1"},
+    {"from": "impl_g", "to": "rev_1"}
+  ],
+  "triggers": [
+    {"event": "path_modified", "path": "ai-queue/orchestrator_status/handoff_status.md"}
+  ]
+}

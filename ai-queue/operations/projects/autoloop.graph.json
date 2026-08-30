@@ -1,0 +1,205 @@
+{
+  "schema_version": 1,
+  "project": {
+    "name": "autoloop",
+    "display_name": "Autonomous loop \u2014 drop a work-order, walk away",
+    "description": "CQ-2's definition of done, self-hosted. A *.md dropped in ai-queue/work-orders/ fires the watchdog, the picker grounds the oldest eligible slice, the CLI implementer executes it and commits, static checks judge the result, and the halt classifier labels any failure with {category, severity, retryable} so what comes back is either a green commit or a halt that names what stopped it. Targets this repository deliberately \u2014 it is the engine dogfooding itself. As of 2026-08-25 implementer.claude_cli can also be pointed elsewhere with repo_path; see the `testbed` project for that shape.",
+    "defaults": {
+      "repo_path": "${workspace}",
+      "work_orders_dir": "${workspace}/ai-queue/work-orders",
+      "timeout_s": 1200
+    },
+    "validation_config": {
+      "edge_check": "hardfail"
+    }
+  },
+  "budget": {
+    "daily_usd_cap": 5.0,
+    "mode": "hard",
+    "enforcers": [
+      {
+        "kind": "daily_spend",
+        "config": {
+          "max_usd_per_day": 5.0
+        }
+      }
+    ]
+  },
+  "nodes": [
+    {
+      "id": "sup",
+      "role": "supervisor",
+      "kind": "deterministic_python",
+      "config": {},
+      "ui": {
+        "position": {
+          "x": 40,
+          "y": 200
+        }
+      },
+      "metadata": {
+        "why": "Classifies loop health before anything is dispatched."
+      }
+    },
+    {
+      "id": "pick",
+      "role": "primitive",
+      "kind": "work_order_picker",
+      "config": {},
+      "ui": {
+        "position": {
+          "x": 260,
+          "y": 200
+        }
+      },
+      "metadata": {
+        "why": "Oldest pending work-order whose depends_on are satisfied. Flips it to in_progress and grounds the handoff. Emits slice_id / task_md_path, which downstream nodes inherit by connection rather than by hand."
+      }
+    },
+    {
+      "id": "impl",
+      "role": "implementer",
+      "kind": "claude_cli",
+      "config": {
+        "max_commits": 1
+      },
+      "ui": {
+        "position": {
+          "x": 480,
+          "y": 200
+        }
+      },
+      "metadata": {
+        "why": "The agent. cli_cmd is configurable, so this lane's vendor is config rather than code; the Claude default is only a default."
+      }
+    },
+    {
+      "id": "checks",
+      "role": "reviewer",
+      "kind": "static_checks",
+      "config": {
+        "run_ruff": true,
+        "run_import_smoke": true,
+        "run_pytest_collect": true,
+        "run_pytest_full": false
+      },
+      "ui": {
+        "position": {
+          "x": 700,
+          "y": 200
+        }
+      },
+      "metadata": {
+        "why": "Cheap deterministic judgement on what the agent produced. pytest_full is off so an unattended run cannot sit for the whole suite."
+      }
+    },
+    {
+      "id": "halt",
+      "role": "halt_detector",
+      "kind": "classifier",
+      "config": {},
+      "ui": {
+        "position": {
+          "x": 920,
+          "y": 200
+        }
+      },
+      "metadata": {
+        "why": "Turns a stuck run into {category, severity, retryable}. Returns None on a healthy run, so a green pass produces no halt."
+      }
+    },
+    {
+      "id": "report",
+      "role": "reviewer",
+      "kind": "file_output",
+      "config": {
+        "output_path": "${workspace}/ai-queue/orchestrator_status/autoloop_result.md",
+        "title": "Autoloop \u2014 last run"
+      },
+      "ui": {
+        "position": {
+          "x": 1140,
+          "y": 200
+        }
+      },
+      "metadata": {
+        "why": "The thing Doug reads when he comes back. One file, always written, whether the run was green or halted."
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "sup",
+      "to": "pick",
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {}
+    },
+    {
+      "from": "pick",
+      "to": "impl",
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {}
+    },
+    {
+      "from": "impl",
+      "to": "checks",
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {}
+    },
+    {
+      "from": "checks",
+      "to": "halt",
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {}
+    },
+    {
+      "from": "halt",
+      "to": "report",
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {}
+    },
+    {
+      "from": "checks",
+      "to": "report",
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {}
+    }
+  ],
+  "triggers": [
+    {
+      "event": "path_modified",
+      "path": "ai-queue/work-orders",
+      "schedule": null,
+      "metadata": {
+        "why": "The drop. Directory-level, so any new *.md fires it \u2014 ERG-1 taught the watchdog and the graph predicate to match beneath a directory."
+      }
+    },
+    {
+      "event": "manual",
+      "path": null,
+      "schedule": null,
+      "metadata": {
+        "why": "So it can also be launched from the dashboard without touching the queue."
+      }
+    }
+  ],
+  "extensions": {}
+}
