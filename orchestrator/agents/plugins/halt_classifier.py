@@ -85,6 +85,8 @@ _RULES: Final[tuple[tuple[str, tuple[str, ...], Severity, bool], ...]] = (
         (
             "context_overflow", "contextbudgeterror", "maximum context length",
             "context window", "exceeds the available context",
+            # the syv-ai vLLM fork's wording, observed live 2026-08-31
+            "max_model_len",
         ),
         "high",
         False,

@@ -369,3 +369,21 @@ def test_the_profile_is_loaded_once_per_call(monkeypatch):
     local_llm.chat(endpoint=EP, model="qwen3.8-27b",
                    messages=[{"role": "user", "content": "hi"}], timeout_s=5)
     assert calls == ["qwen3.8-27b"]
+
+
+def test_the_forks_400_wording_is_a_budget_error_and_a_context_overflow_halt(monkeypatch):
+    """Observed live 2026-08-31 against the syv-ai vLLM 0.27.1 fork behind
+    llama-swap: its over-length 400 says "max_tokens=N cannot be greater
+    than max_model_len=max_total_tokens=M" — none of the stock-vLLM
+    wording. Without the max_model_len marker it was classified as a
+    generic LocalLLMError and the halt classifier called it unknown."""
+    body = ('{"error":{"message":"max_tokens=150000 cannot be greater than '
+            'max_model_len=max_total_tokens=65536. Please request fewer '
+            'output tokens."}}')
+    _capture(monkeypatch, resp=_Resp(status=400, text=body))
+    with pytest.raises(local_llm.ContextBudgetError) as excinfo:
+        local_llm.chat(endpoint=EP, model="unknown-model",
+                       messages=[{"role": "user", "content": "hi"}], timeout_s=5)
+    from orchestrator.agents.plugins.halt_classifier import classify_blocker
+    category, _severity, retryable = classify_blocker(str(excinfo.value))
+    assert category == "context_overflow" and retryable is False

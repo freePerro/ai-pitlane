@@ -80,14 +80,18 @@ DEFAULT_OUTPUT_FLOOR = 4096
 BYTES_PER_TOKEN = 3.5
 
 #: Phrases an OpenAI-compatible server uses when it refuses an over-length
-#: request. vLLM: "This model's maximum context length is N tokens".
-#: llama.cpp: "the request exceeds the available context size".
+#: request. Stock vLLM: "This model's maximum context length is N tokens".
+#: llama.cpp: "the request exceeds the available context size". The syv-ai
+#: vLLM 0.27.1 fork on this machine (observed live 2026-08-31):
+#: "max_tokens=N cannot be greater than max_model_len=max_total_tokens=M".
 _OVERFLOW_MARKERS = (
     "maximum context length",
     "context length",
     "context size",
     "context window",
     "too many tokens",
+    "max_model_len",
+    "max_total_tokens",
 )
 
 
