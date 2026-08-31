@@ -131,9 +131,28 @@ key. That is the setting to touch day to day.
   lists `model_profiles` on the `:11440` row with the shipped
   `gemma-4-26b-a4b` window; a profile round-trips through
   `/api/connections/models` and `/models/remove`; the page renders the
-  table. llama-swap was down, so the probe's autofill was exercised only
-  with a stubbed `/v1/models` (test) — **verify against a live vLLM**, and
-  note whether llama-swap's own listing carries `max_model_len`.
+  table.
+- **Live against llama-swap + vLLM, 2026-08-31 pm** (the stack was down
+  because the machine rebooted 06:06 and llama-swap was hand-started; it is
+  now the systemd user unit `llama-swap.service`, enabled at boot like
+  `ai-pitlane.service`):
+  - llama-swap's `/v1/models` carries **no `max_model_len`** — the probe
+    correctly recorded nothing (`windows: {}`); behind the proxy, windows
+    come from shipped/typed profiles only. Autofill would work only against
+    a bare vLLM port.
+  - `chat()` on `qwen3.8-27b`: shipped 65,536 window resolved, fit →
+    16,000, `enable_thinking: false` accepted, clean reply,
+    `finish_reason: stop`; cold start 53 s.
+  - `finish_reason=length` (max_tokens 16) → `OutputTruncatedError` live.
+  - Floor refusal fired before any call on a ~63K-token prompt.
+  - `thinking: low` (`reasoning_effort`) accepted; correct answer.
+  - The **syv-ai fork's over-length 400 wording differs from stock vLLM**:
+    "max_tokens=N cannot be greater than max_model_len=max_total_tokens=M".
+    Found live, fixed live: `max_model_len`/`max_total_tokens` added to
+    `_OVERFLOW_MARKERS` and `max_model_len` to the halt patterns; retested →
+    `ContextBudgetError`, halt `context_overflow`.
+  - `diffusiongemma-26b` exercised with `temperature=0.2` supplied — the
+    profile's `no_sampling_params` dropped it and the call succeeded.
 
 ## Not built — proposed, in order
 
