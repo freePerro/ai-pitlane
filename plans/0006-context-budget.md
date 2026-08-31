@@ -153,6 +153,21 @@ key. That is the setting to touch day to day.
     `ContextBudgetError`, halt `context_overflow`.
   - `diffusiongemma-26b` exercised with `temperature=0.2` supplied — the
     profile's `no_sampling_params` dropped it and the call succeeded.
+  - **End-to-end through the real node**: `implementer.gemma_local` with
+    default config (alias `gemma-4-26b-a4b`, `max_tokens: 0`) ran a real
+    work-order against a throwaway git repo and produced a correct commit;
+    the same node with `max_tokens: 16` hit `finish_reason=length`, failed
+    with `OutputTruncatedError`, committed nothing, left the tree clean,
+    and the error string classifies as `context_overflow`.
+  - The e2e run exposed a stack bug *outside this repo*: **every llama-swap
+    alias 404'd on completions** — llama-swap swapped the right container
+    in but forwarded the alias name, and the vLLM inside only accepts its
+    served name, so `gemma-4-26b-a4b` (the plugins' default, aliased "so
+    ai-pitlane works unchanged") had never actually worked. Fixed in
+    `~/llm-stack/config/llama-swap.yaml` (backup `.bak-2026-08-31`):
+    `useModelName: "<canonical id>"` on all 8 entries; verified live on the
+    qwen aliases. The other entries use the identical mechanism but were
+    not individually smoke-tested.
 
 ## Not built — proposed, in order
 
