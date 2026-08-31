@@ -58,10 +58,12 @@ python3 -m orchestrator.drain --dry-run                  # what would run, witho
 **Restart the dashboard after editing `dashboard_api/templates/graph_viewer.html`.**
 `graph_viewer_html.PAGE` reads the template once, at import; a running
 `:9191` keeps serving the copy it started with, so a reload in the browser
-shows nothing changed. Kill the `graph_dashboard --port 9191` process and
-start it again (it is not a systemd unit). Learned the slow way on
-2026-08-28, when a note-badge change was "fixed" twice before anyone
-restarted the server.
+shows nothing changed. On Doug's machine the dashboard is a systemd *user*
+unit since 2026-08-31 — `systemctl --user restart ai-pitlane` (logs:
+`journalctl --user -u ai-pitlane -f`); do not start it by hand there, the
+port is taken. Elsewhere, kill the `graph_dashboard --port 9191` process and
+start it again. Learned the slow way on 2026-08-28, when a note-badge change
+was "fixed" twice before anyone restarted the server.
 
 **`ruff check orchestrator` is already red — 25 findings, none of them yours.**
 20 are in `orchestrator/tests/`, 3 at the package top level and 2 in
@@ -187,6 +189,25 @@ and skip that attribute, it goes back to being silent.
 **Staged specialists `rmtree()` the staging directory before writing.** If two
 implementers run for one slice, the last one in topological order destroys the
 first one's output — and the run still reports `complete`.
+
+**A local model's window is set by the server, not the checkpoint — and
+`max_tokens` comes off the top.** On a 24 GB card Qwen3.8-27B runs at 64K
+and the 35B-class models at 32K (KV cache), while the old fixed
+`max_tokens: 16000` reserved half of a 32K window before any input was
+counted; vLLM refuses *prompt + max_tokens > window* with a 400 that the
+old per-plugin `_call_vllm` recorded as `ConnectionError`. Since 2026-08-31
+every local node (`gemma_local`, `gemma_staging`, `diff_aware_local_ai`,
+`response_validator`) calls through `orchestrator/agents/local_llm.py`,
+which budgets against the **model profile** recorded for the endpoint on
+`/connections` (`connection_store.model_profiles`), and fails *before* the
+call with a `context_overflow` halt when the input cannot fit **with a
+usable reply** — "fit" has a floor (4,096 tokens for code) and a reply the
+server cuts at `max_tokens` is refused, because `_parse_directions` drops an
+unterminated section silently and would otherwise apply the rest.
+`max_tokens: 0` means fit. Do not add a fifth private `_call_vllm`; do not hardcode a
+window in a plugin — put it in the profile, or in the node's
+`context_window` if it is truly per node. The setting to reach for is the
+project default: `"defaults": {"thinking": "off"}` reaches every local node.
 
 **`${slice_id}`, `${task_md_path}` and `${repo_path}` resolve from upstream
 output** at execute time, on every string leaf of a node's config. Before

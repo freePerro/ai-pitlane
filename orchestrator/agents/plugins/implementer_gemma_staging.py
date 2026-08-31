@@ -37,7 +37,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-import requests
+import requests  # noqa: F401 — tests substitute requests.post through this module
+
+from orchestrator.agents import local_llm as _llm
 
 from orchestrator.agents.target_repo import resolve_target_repo
 from orchestrator.agents import register
@@ -45,6 +47,10 @@ from orchestrator.agents.protocols import Implementer, ImplementerResult
 from orchestrator.paths import PATHS
 
 logger = logging.getLogger(__name__)
+
+#: The most this node asks for in one reply when ``max_tokens`` is 0 (fit).
+#: The old fixed default; a whole-file Replace of a 40 KB file needs most of it.
+_OUTPUT_CEILING = 16_000
 
 _REPO_ROOT = PATHS.workspace_root
 
@@ -129,12 +135,6 @@ class GemmaStagingImplementer(Implementer):
                     "default": 600,
                     "description": "Request timeout for one model call",
                 },
-                "max_tokens": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "default": 16000,
-                    "description": "max_tokens sent to the chat/completions API",
-                },
                 "temperature": {
                     "type": "number",
                     "minimum": 0.0,
@@ -147,6 +147,15 @@ class GemmaStagingImplementer(Implementer):
                     "default": "",
                     "description": "Optional override for staged root. Default: <repo_path>/ai-queue/staged",
                 },
+                # The token budget: shared wording and controls with the
+                # other local-model nodes (agents/local_llm.py).
+                **_llm.config_properties(
+                    max_tokens_description=(
+                        "max_tokens sent to the chat/completions API. 0 = fit: "
+                        "the room the model's context window leaves after the "
+                        "prompt and margin, capped at 16,000."
+                    ),
+                ),
             },
             "additionalProperties": False,
         }
@@ -156,9 +165,13 @@ class GemmaStagingImplementer(Implementer):
         vllm_url: str = "http://127.0.0.1:11440/v1/chat/completions",
         model: str = "gemma-4-26b-a4b",
         timeout_s: int = 600,
-        max_tokens: int = 16000,
+        max_tokens: int = 0,
         temperature: float = 0.2,
         staged_root: str = "",
+        thinking: str = "inherit",
+        context_window: int = 0,
+        context_margin_tokens: int = _llm.DEFAULT_MARGIN_TOKENS,
+        on_overflow: str = "fail",
     ) -> None:
         self.vllm_url = vllm_url
         self.model = model
@@ -166,6 +179,10 @@ class GemmaStagingImplementer(Implementer):
         self.max_tokens = max_tokens
         self.temperature = temperature
         self.staged_root = staged_root
+        self.thinking = thinking
+        self.context_window = context_window
+        self.context_margin_tokens = context_margin_tokens
+        self.on_overflow = on_overflow
 
     def run(
         self,
@@ -236,6 +253,10 @@ class GemmaStagingImplementer(Implementer):
                 self.max_tokens,
                 self.temperature,
                 system_prompt=system_prompt if isinstance(system_prompt, str) else None,
+                thinking=self.thinking,
+                context_window=self.context_window,
+                context_margin_tokens=self.context_margin_tokens,
+                on_overflow=self.on_overflow,
             )
             _write_audit(audit_path, response_text)
 
@@ -604,25 +625,34 @@ def _call_vllm(
     temperature: float,
     *,
     system_prompt: str | None = None,
+    thinking: str = "inherit",
+    context_window: int = 0,
+    context_margin_tokens: int = _llm.DEFAULT_MARGIN_TOKENS,
+    on_overflow: str = "fail",
 ) -> str:
+    """Build the messages, then let ``local_llm.chat`` budget and post.
+
+    Kept under its old name because ``primitive_prompt_template`` tests
+    call it directly to check the system-message rule: an empty
+    ``system_prompt`` is no override, the same as ``None``.
+    """
     messages: list[dict[str, str]] = []
     if system_prompt:
         messages.append({"role": "system", "content": system_prompt})
     messages.append({"role": "user", "content": prompt})
-    payload = {
-        "model": model,
-        "messages": messages,
-        "temperature": temperature,
-        "max_tokens": max_tokens,
-    }
-    try:
-        resp = requests.post(url, json=payload, timeout=timeout_s)
-        resp.raise_for_status()
-        data = resp.json()
-        return str(data["choices"][0]["message"]["content"])
-    except Exception as exc:  # noqa: BLE001 — re-raise as typed ConnectionError
-        logger.exception("vLLM call failed")
-        raise ConnectionError(f"vLLM request failed: {exc}") from exc
+    return _llm.chat(
+        endpoint=url,
+        model=model,
+        messages=messages,
+        timeout_s=timeout_s,
+        max_tokens=max_tokens,
+        temperature=temperature,
+        thinking=thinking,
+        context_window=context_window,
+        context_margin_tokens=context_margin_tokens,
+        on_overflow=on_overflow,
+        output_ceiling=_OUTPUT_CEILING,
+    ).content
 
 
 def _write_audit(audit_path: Path, response_text: str) -> None:

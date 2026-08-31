@@ -29,12 +29,17 @@ from dataclasses import asdict, is_dataclass
 from pathlib import Path
 from typing import Any
 
-import requests
+import requests  # noqa: F401 — tests substitute requests.post through this module
 
 from orchestrator import protocols as proto_mod
+from orchestrator.agents import local_llm as _llm
 from orchestrator.agents import register
 
 logger = logging.getLogger(__name__)
+
+#: The most a retry asks for when ``retry_max_tokens`` is 0 (fit). The old
+#: fixed default.
+_OUTPUT_CEILING = 8000
 
 
 @register("primitive", "response_validator")
@@ -97,7 +102,13 @@ class ResponseValidatorPrimitive:
                 },
                 "retry_max_tokens": {
                     "type": "integer",
-                    "default": 8000,
+                    "minimum": 0,
+                    "default": 0,
+                    "description": (
+                        "max_tokens for a retry call. 0 = fit: the room the "
+                        "model's context window leaves after the corrective "
+                        "prompt and margin, capped at 8,000."
+                    ),
                 },
                 "retry_temperature": {
                     "type": "number",
@@ -109,6 +120,14 @@ class ResponseValidatorPrimitive:
                         "System prompt to send during retry (typically "
                         "the same one the original sender produced)."
                     ),
+                },
+                # The token budget for the retry call: shared wording and
+                # controls with the other local-model nodes. max_tokens is
+                # spelled retry_max_tokens here, so that one is left out.
+                **{
+                    name: spec
+                    for name, spec in _llm.config_properties().items()
+                    if name != "max_tokens"
                 },
             },
             "required": ["protocol_id"],
@@ -125,9 +144,13 @@ class ResponseValidatorPrimitive:
         vllm_url: str | None = None,
         model: str | None = None,
         retry_timeout_s: int = 600,
-        retry_max_tokens: int = 8000,
+        retry_max_tokens: int = 0,
         retry_temperature: float = 0.0,
         retry_system_prompt: str | None = None,
+        thinking: str = "inherit",
+        context_window: int = 0,
+        context_margin_tokens: int = _llm.DEFAULT_MARGIN_TOKENS,
+        on_overflow: str = "fail",
     ) -> None:
         if not protocol_id or not isinstance(protocol_id, str):
             raise ValueError("response_validator: protocol_id must be a non-empty string")
@@ -148,6 +171,10 @@ class ResponseValidatorPrimitive:
         self.retry_max_tokens = int(retry_max_tokens)
         self.retry_temperature = float(retry_temperature)
         self.retry_system_prompt = retry_system_prompt
+        self.thinking = thinking
+        self.context_window = int(context_window)
+        self.context_margin_tokens = int(context_margin_tokens)
+        self.on_overflow = on_overflow
 
     def run(
         self,
@@ -248,6 +275,10 @@ class ResponseValidatorPrimitive:
                     timeout_s=self.retry_timeout_s,
                     max_tokens=self.retry_max_tokens,
                     temperature=self.retry_temperature,
+                    thinking=self.thinking,
+                    context_window=self.context_window,
+                    context_margin_tokens=self.context_margin_tokens,
+                    on_overflow=self.on_overflow,
                 )
             except Exception as exc:  # noqa: BLE001
                 logger.warning("response_validator retry failed: %s", exc)
@@ -329,24 +360,31 @@ def _call_vllm_for_retry(
     timeout_s: int,
     max_tokens: int,
     temperature: float,
+    thinking: str = "inherit",
+    context_window: int = 0,
+    context_margin_tokens: int = _llm.DEFAULT_MARGIN_TOKENS,
+    on_overflow: str = "fail",
 ) -> str:
-    """Minimal vLLM chat-completions call for the retry path. Mirrors
-    the implementer's call shape so the model sees a comparable context.
-    Caller catches exceptions."""
+    """The retry call, budgeted against the model's window by
+    ``local_llm.chat`` so a corrective prompt cannot itself overflow.
+    Mirrors the implementer's message shape. Caller catches exceptions."""
     messages: list[dict[str, str]] = []
     if system_prompt and system_prompt.strip():
         messages.append({"role": "system", "content": system_prompt})
     messages.append({"role": "user", "content": user_msg})
-    payload = {
-        "model": model,
-        "messages": messages,
-        "temperature": temperature,
-        "max_tokens": max_tokens,
-    }
-    response = requests.post(url, json=payload, timeout=timeout_s)
-    response.raise_for_status()
-    data = response.json()
-    return str(data["choices"][0]["message"]["content"])
+    return _llm.chat(
+        endpoint=url,
+        model=model,
+        messages=messages,
+        timeout_s=timeout_s,
+        max_tokens=max_tokens,
+        temperature=temperature,
+        thinking=thinking,
+        context_window=context_window,
+        context_margin_tokens=context_margin_tokens,
+        on_overflow=on_overflow,
+        output_ceiling=_OUTPUT_CEILING,
+    ).content
 
 
 def _check_protocol(audit_text: str, proto: dict[str, Any]) -> list[str]:

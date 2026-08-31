@@ -39,6 +39,10 @@ def _state(blocker: str = "", beacon_state: str = "blocked") -> SystemState:
         ("ModuleNotFoundError: No module named 'orchestrator.foo'", "import_error"),
         ("container local_5060 is unhealthy after restart", "container_drift"),
         ("daily_usd_cap exceeded for project cc-v2", "budget_exceeded"),
+        ("ContextBudgetError: context_overflow: input is ~26,100 tokens, which "
+         "leaves no room in ornith-1.5-35b's 32,768-token window", "context_overflow"),
+        ("vLLM request failed: HTTP 400: This model's maximum context length is "
+         "32768 tokens. However, you requested 41000 tokens", "context_overflow"),
         ("contract baseline_stale: probe output differs from fixture", "contract_drift"),
         ("redo-loop: slice re-dispatched 4 times without progress", "redo_loop"),
         ("upstream returned 503 temporarily unavailable", "transient"),
@@ -66,10 +70,19 @@ def test_only_transient_failures_are_retryable():
         ("ImportError: cannot import name x", None),
         ("daily_usd_cap exceeded", None),
         ("redo-loop detected", None),
+        ("context_overflow: input leaves no room in the window", None),
         ("nothing recognisable here", None),
     ]:
         assert classify_blocker(blocker)[2] is False, blocker
     assert classify_blocker("request timed out after 60s")[2] is True
+
+
+def test_a_prompt_that_does_not_fit_is_not_a_spending_problem():
+    """``ContextBudgetError`` contains the word budget. It must land in
+    ``context_overflow``, not ``budget_exceeded`` — a retry with a bigger
+    spend cap would not help, a shorter files_in would."""
+    blocker = "ContextBudgetError: context_overflow: input is ~26,100 tokens"
+    assert classify_blocker(blocker)[0] == "context_overflow"
 
 
 def test_a_specific_category_beats_a_general_one():

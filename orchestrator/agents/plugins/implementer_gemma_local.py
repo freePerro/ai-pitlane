@@ -33,8 +33,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import requests
+import requests  # noqa: F401 — tests substitute requests.post through this module
 
+from orchestrator.agents import local_llm as _llm
 from orchestrator.agents.target_repo import resolve_target_repo
 from orchestrator.agents import register
 from orchestrator.agents.protocols import Implementer, ImplementerResult
@@ -43,6 +44,11 @@ from orchestrator.paths import PATHS
 logger = logging.getLogger(__name__)
 
 _REPO_ROOT = PATHS.workspace_root
+
+#: The most this node will ask for in one reply when ``max_tokens`` is 0
+#: (fit). The old fixed default; a whole-file Replace of a 40 KB file needs
+#: most of it.
+_OUTPUT_CEILING = 16_000
 
 
 class DirectionsParseError(ValueError):
@@ -106,12 +112,6 @@ class GemmaLocalImplementer(Implementer):
                     "default": 600,
                     "description": "Request timeout for one model call",
                 },
-                "max_tokens": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "default": 16000,
-                    "description": "max_tokens sent to the chat/completions API",
-                },
                 "temperature": {
                     "type": "number",
                     "minimum": 0.0,
@@ -119,6 +119,15 @@ class GemmaLocalImplementer(Implementer):
                     "default": 0.2,
                     "description": "Sampling temperature",
                 },
+                # The token budget: shared wording and controls with the
+                # other local-model nodes (agents/local_llm.py).
+                **_llm.config_properties(
+                    max_tokens_description=(
+                        "max_tokens sent to the chat/completions API. 0 = fit: "
+                        "the room the model's context window leaves after the "
+                        "prompt and margin, capped at 16,000."
+                    ),
+                ),
             },
             "additionalProperties": False,
         }
@@ -128,13 +137,21 @@ class GemmaLocalImplementer(Implementer):
         vllm_url: str = "http://127.0.0.1:11440/v1/chat/completions",
         model: str = "gemma-4-26b-a4b",
         timeout_s: int = 600,
-        max_tokens: int = 16000,
+        max_tokens: int = 0,
         temperature: float = 0.2,
+        thinking: str = "inherit",
+        context_window: int = 0,
+        context_margin_tokens: int = _llm.DEFAULT_MARGIN_TOKENS,
+        on_overflow: str = "fail",
     ) -> None:
         self.vllm_url = vllm_url
         self.model = model
         self.timeout_s = timeout_s
         self.max_tokens = max_tokens
+        self.thinking = thinking
+        self.context_window = context_window
+        self.context_margin_tokens = context_margin_tokens
+        self.on_overflow = on_overflow
         self.temperature = temperature
 
     def run(
@@ -170,14 +187,19 @@ class GemmaLocalImplementer(Implementer):
             output_path = output_dir / f"{task_id}.md"
 
             prompt = _build_prompt(task_body, output_path)
-            response_text = _call_vllm(
-                self.vllm_url,
-                self.model,
-                prompt,
-                self.timeout_s,
-                self.max_tokens,
-                self.temperature,
-            )
+            response_text = _llm.chat(
+                endpoint=self.vllm_url,
+                model=self.model,
+                messages=[{"role": "user", "content": prompt}],
+                timeout_s=self.timeout_s,
+                max_tokens=self.max_tokens,
+                temperature=self.temperature,
+                thinking=self.thinking,
+                context_window=self.context_window,
+                context_margin_tokens=self.context_margin_tokens,
+                on_overflow=self.on_overflow,
+                output_ceiling=_OUTPUT_CEILING,
+            ).content
             _write_directions_file(output_path, response_text)
 
             parsed = _parse_directions(response_text, repo_root=repo_root)
@@ -274,29 +296,11 @@ def _build_prompt(task_body: str, output_path: Path) -> str:
     )
 
 
-def _call_vllm(
-    url: str,
-    model: str,
-    prompt: str,
-    timeout_s: int,
-    max_tokens: int,
-    temperature: float,
-) -> str:
-    """POST to the OpenAI-compatible chat/completions endpoint; return content."""
-    payload = {
-        "model": model,
-        "messages": [{"role": "user", "content": prompt}],
-        "temperature": temperature,
-        "max_tokens": max_tokens,
-    }
-    try:
-        resp = requests.post(url, json=payload, timeout=timeout_s)
-        resp.raise_for_status()
-        data = resp.json()
-        return str(data["choices"][0]["message"]["content"])
-    except Exception as exc:  # noqa: BLE001 — re-raise as typed ConnectionError
-        logger.exception("vLLM call failed")
-        raise ConnectionError(f"vLLM request failed: {exc}") from exc
+# The chat/completions call lives in ``orchestrator.agents.local_llm`` since
+# 2026-08-31: it plans a token budget against the model's context window
+# before posting, and keeps the body of an HTTP refusal. The private
+# ``_call_vllm`` that used to sit here turned every failure — including
+# vLLM's "maximum context length" 400 — into ``ConnectionError``.
 
 
 def _write_directions_file(output_path: Path, response_text: str) -> None:

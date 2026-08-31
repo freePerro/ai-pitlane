@@ -350,6 +350,10 @@ class GraphDashboardHandler(BaseHTTPRequestHandler):
             self._serve_handler_result(connections_api.remove_connection(body or {}))
         elif path == "/api/connections/login":
             self._serve_handler_result(connections_api.start_login(body or {}))
+        elif path == "/api/connections/models":
+            self._serve_handler_result(connections_api.set_model_profile(body or {}))
+        elif path == "/api/connections/models/remove":
+            self._serve_handler_result(connections_api.remove_model_profile(body or {}))
         elif path == "/api/work-orders/new":
             project = (query.get("project", [""])[0] or "").strip()
             if not project:

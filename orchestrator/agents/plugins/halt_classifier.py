@@ -77,6 +77,19 @@ _RULES: Final[tuple[tuple[str, tuple[str, ...], Severity, bool], ...]] = (
         False,
     ),
     (
+        # Above budget_exceeded on purpose: "ContextBudgetError" contains
+        # "budget", and a prompt that does not fit the model's window is not
+        # a spending problem. Raised by agents/local_llm before the call, or
+        # read from vLLM's 400 body when the window was unknown.
+        "context_overflow",
+        (
+            "context_overflow", "contextbudgeterror", "maximum context length",
+            "context window", "exceeds the available context",
+        ),
+        "high",
+        False,
+    ),
+    (
         "budget_exceeded",
         (
             "budget", "daily_usd_cap", "budgetexceeded", "max_dollars",

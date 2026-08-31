@@ -331,6 +331,8 @@ _REF_ROUTES = r"""
     <tr><td><code>POST /api/connections/add</code></td><td>JSON</td><td>Record a provider. Body <code>{"label", "base_url", "api_key_env", "key", "model"}</code>. The key goes to the secrets store, not the connection list.</td></tr>
     <tr><td><code>POST /api/connections/remove</code></td><td>JSON</td><td>Forget one you added. Body <code>{"id": "..."}</code>. The stored key is kept.</td></tr>
     <tr><td><code>POST /api/connections/login</code></td><td>JSON</td><td>Start a CLI vendor's own login in a terminal. Body <code>{"id": "claude"}</code>.</td></tr>
+    <tr><td><code>POST /api/connections/models</code></td><td>JSON</td><td>Record a model profile for an endpoint — its context window and quirks. Body <code>{"endpoint", "model", "context_window"?, "thinking"?, "no_sampling_params"?}</code>; a field left out keeps its value. Read by the token budget before every local call.</td></tr>
+    <tr><td><code>POST /api/connections/models/remove</code></td><td>JSON</td><td>Forget one recorded model profile. Body <code>{"endpoint", "model"}</code>. A shipped default, if any, shows again.</td></tr>
     <tr><td><code>GET /api/work-orders?project=</code></td><td>JSON</td><td>The project's work queue, in the order the picker will run it.</td></tr>
     <tr><td><code>POST /api/work-orders/new?project=</code></td><td>JSON</td><td>Create one work-order from the template. Body <code>{"name": "..."}</code>. Born <code>status: draft</code> — nothing is queued until you edit it.</td></tr>
     <tr><td><code>GET /api/activity</code></td><td>JSON</td><td>Recent run events, newest first — what the activity tape shows.</td></tr>
@@ -1252,6 +1254,35 @@ working tree. Nothing changed means failure, whatever the process said.</p>
 keep everything on your machine. They are the right default for scanning and
 reviewing, where volume is high and the judgement is narrow. Reach for a paid
 CLI when the work needs to read a repository and decide something.</p>
+
+<h2>Model profiles and the token budget</h2>
+<p>A local model's context window is a fact about the <em>server</em>, not
+the checkpoint: on a 24 GB card a 27B model that is natively 262K runs at
+64K, and 35B-class models at 32K, because that is what the KV cache can
+hold. Every local node (<code>gemma_local</code>, <code>gemma_staging</code>,
+<code>diff_aware_local_ai</code>, <code>response_validator</code>) therefore
+budgets before it calls: it estimates the prompt, subtracts a margin, and
+sends <code>max_tokens</code> that fits. An input that cannot fit stops the
+node with a <code>context_overflow</code> halt <em>before</em> the call —
+previously that was an HTTP 400 recorded as "connection failed".</p>
+<p>The window comes from a <strong>model profile</strong>, which is a table
+under each local endpoint on <a href="/connections">Connections</a>: one row
+per model alias with its context window, whether thinking should be off or
+at a reasoning effort, and whether the endpoint rejects sampling parameters
+(DiffusionGemma on vLLM 0.28 does). Three ways it is filled: you type it;
+<strong>Test</strong> reads <code>max_model_len</code> from
+<code>/v1/models</code> when the server reports it (vLLM does, llama-swap's
+own list may not) and never overwrites what you typed; and the aliases the
+reference machine serves ship as defaults, marked <em>shipped</em> until you
+confirm them.</p>
+<p>Per node, the same knobs exist as config: <code>max_tokens</code>
+(<code>0</code> = fit), <code>thinking</code> (<code>inherit</code> takes
+the project default, then the profile, then <code>off</code>),
+<code>context_window</code> (<code>0</code> = the profile),
+<code>context_margin_tokens</code> and <code>on_overflow</code>. The setting
+you will actually touch is the project default — click empty canvas and add
+<code>"thinking": "off"</code> to <code>defaults</code>; it applies to every
+local node in the graph.</p>
 
 <h2>Picking a vendor per work-order</h2>
 <p>Put a <code>router</code> in front of three implementer lanes and gate each

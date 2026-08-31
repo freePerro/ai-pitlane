@@ -22,12 +22,19 @@ import re
 import subprocess
 from pathlib import Path
 
-import requests
+import requests  # noqa: F401 — tests substitute requests.post through this module
 
+from orchestrator.agents import local_llm as _llm
 from orchestrator.agents import register
 from orchestrator.agents.protocols import FindingsReport, Reviewer, Verdict
 
 logger = logging.getLogger(__name__)
+
+#: A verdict is one JSON object; this is the most the node asks for when
+#: ``max_tokens`` is 0 (fit) — the old fixed default — and the least it
+#: will accept before refusing the call as context_overflow.
+_OUTPUT_CEILING = 2048
+_OUTPUT_FLOOR = 256
 
 _DEFAULT_PROTOCOL = (
     "You are a first-pass code reviewer for a slice implementer's commit.\n"
@@ -82,12 +89,15 @@ class DiffAwareLocalAIReviewer(Reviewer):
                     "default": 180,
                     "description": "vLLM request timeout",
                 },
-                "max_tokens": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "default": 2048,
-                    "description": "max_tokens for the verdict response",
-                },
+                # The token budget: shared wording and controls with the
+                # other local-model nodes (agents/local_llm.py).
+                **_llm.config_properties(
+                    max_tokens_description=(
+                        "max_tokens for the verdict response. 0 = fit: the "
+                        "room the model's context window leaves after the "
+                        "diff and margin, capped at 2,048."
+                    ),
+                ),
             },
             "additionalProperties": False,
         }
@@ -99,7 +109,11 @@ class DiffAwareLocalAIReviewer(Reviewer):
         repo_path: str | None = None,
         review_protocol: str = _DEFAULT_PROTOCOL,
         timeout_s: int = 180,
-        max_tokens: int = 2048,
+        max_tokens: int = 0,
+        thinking: str = "inherit",
+        context_window: int = 0,
+        context_margin_tokens: int = _llm.DEFAULT_MARGIN_TOKENS,
+        on_overflow: str = "fail",
     ) -> None:
         if not repo_path:
             raise ValueError("repo_path is required")
@@ -109,6 +123,10 @@ class DiffAwareLocalAIReviewer(Reviewer):
         self.review_protocol = review_protocol
         self.timeout_s = timeout_s
         self.max_tokens = max_tokens
+        self.thinking = thinking
+        self.context_window = context_window
+        self.context_margin_tokens = context_margin_tokens
+        self.on_overflow = on_overflow
 
     def review(
         self,
@@ -138,7 +156,13 @@ class DiffAwareLocalAIReviewer(Reviewer):
 
         prompt = _build_prompt(self.review_protocol, head_sha, stat, diff, task_body)
         try:
-            raw = _call_vllm(self.endpoint, self.model, prompt, self.timeout_s, self.max_tokens)
+            raw = _call_vllm(
+                self.endpoint, self.model, prompt, self.timeout_s, self.max_tokens,
+                thinking=self.thinking,
+                context_window=self.context_window,
+                context_margin_tokens=self.context_margin_tokens,
+                on_overflow=self.on_overflow,
+            )
         except ConnectionError as exc:
             return Verdict(
                 verdict="blocked",
@@ -202,18 +226,28 @@ def _call_vllm(
     prompt: str,
     timeout_s: int,
     max_tokens: int,
+    *,
+    thinking: str = "inherit",
+    context_window: int = 0,
+    context_margin_tokens: int = _llm.DEFAULT_MARGIN_TOKENS,
+    on_overflow: str = "fail",
 ) -> str:
-    payload = {
-        "model": model,
-        "messages": [{"role": "user", "content": prompt}],
-        "temperature": 0.2,
-        "max_tokens": max_tokens,
-    }
+    """Budget against the model's window, then post — see ``local_llm``."""
     try:
-        resp = requests.post(endpoint, json=payload, timeout=timeout_s)
-        resp.raise_for_status()
-        data = resp.json()
-        return str(data["choices"][0]["message"]["content"])
+        return _llm.chat(
+            endpoint=endpoint,
+            model=model,
+            messages=[{"role": "user", "content": prompt}],
+            timeout_s=timeout_s,
+            max_tokens=max_tokens,
+            temperature=0.2,
+            thinking=thinking,
+            context_window=context_window,
+            context_margin_tokens=context_margin_tokens,
+            on_overflow=on_overflow,
+            output_ceiling=_OUTPUT_CEILING,
+            min_output_tokens=_OUTPUT_FLOOR,
+        ).content
     except Exception as exc:  # noqa: BLE001
         raise ConnectionError(str(exc)) from exc
 

@@ -49,6 +49,26 @@ GLOSSARY: dict[str, tuple[str, bool]] = {
         "Upper bound on tokens generated in one response.",
         True,
     ),
+    "thinking": (
+        "Reasoning mode for a local model: off, or a reasoning_effort level. "
+        "inherit takes the project default, then the endpoint's model "
+        "profile, then off.",
+        True,
+    ),
+    "context_window": (
+        "Model context window in tokens. 0 = the profile recorded for the "
+        "endpoint on /connections.",
+        True,
+    ),
+    "context_margin_tokens": (
+        "Tokens kept free in the window, because prompt sizes are estimated.",
+        True,
+    ),
+    "on_overflow": (
+        "What a local node does when its input alone exceeds the model's "
+        "window.",
+        True,
+    ),
     "temperature": (
         "Sampling temperature. Lower is more deterministic.",
         True,

@@ -119,11 +119,17 @@ def _registry_endpoints() -> dict[str, dict[str, Any]]:
             continue
         entry = found.setdefault(str(endpoint), {
             "endpoint": str(endpoint), "key_vars": set(), "used_by": [],
+            "models": set(),
         })
         entry["used_by"].append(f"{role}.{kind}")
         key_var = (props.get("api_key_env") or {}).get("default")
         if key_var:
             entry["key_vars"].add(str(key_var))
+        # The default model name is what a node will ask this endpoint for,
+        # so it is the alias whose context window matters first.
+        model_default = (props.get("model") or {}).get("default")
+        if model_default:
+            entry["models"].add(str(model_default))
     return found
 
 
@@ -270,6 +276,7 @@ def list_connections() -> tuple[int, dict, bytes]:
             continue
         entry = discovered.setdefault(endpoint, {
             "endpoint": endpoint, "key_vars": set(), "used_by": [],
+            "models": set(),
         })
         if added.get("api_key_env"):
             entry["key_vars"].add(str(added["api_key_env"]))
@@ -298,6 +305,13 @@ def list_connections() -> tuple[int, dict, bytes]:
             "projects": projects,
             "docs": "/help/concepts/vendors",
             "key": key,
+            # The context window per model alias, which the token budget in
+            # agents/local_llm reads before every local call.
+            "model_profiles": _profiles_for(
+                endpoint,
+                set(entry.get("models") or ())
+                | ({(added or {}).get("model")} if (added or {}).get("model") else set()),
+            ),
             # Untested rather than ok: reachability is not knowable without
             # asking, and a green dot nobody earned is a lie.
             "state": "untested",
@@ -384,13 +398,30 @@ def test_connection(connection_id: str) -> tuple[int, dict, bytes]:
         with urllib.request.urlopen(request, timeout=_PROBE_TIMEOUT_S) as response:
             payload = response.read(20_000).decode("utf-8", "replace")
         models = _model_names(payload)
+        # vLLM reports max_model_len beside each model id. When it does, the
+        # window is recorded as the model profile — unless somebody typed
+        # one by hand, which the probe never overwrites. llama-swap serves
+        # its own list and may say nothing; then the table stays as it was.
+        windows = _model_windows(payload)
+        try:
+            updated = connection_store.record_probed_windows(connection_id, windows)
+        except (connection_store.ConnectionError_, OSError) as exc:
+            logger.warning("could not record probed windows: %s", exc)
+            updated = []
+        named = [
+            f"{m} ({_fmt_window(windows[m])})" if m in windows else m
+            for m in models[:4]
+        ]
         return _json(200, {
             "id": connection_id, "tested": True, "state": "ok",
             "summary": "reachable, credentials accepted",
-            "detail": (f"serving {', '.join(models[:4])}"
+            "detail": (f"serving {', '.join(named)}"
                        + (f" (+{len(models) - 4} more)" if len(models) > 4 else "")
                        ) if models else f"HTTP 200 from {url}",
             "models": models,
+            "windows": windows,
+            "profiles_updated": updated,
+            "model_profiles": _profiles_for(connection_id, set(entry.get("models") or ())),
         })
     except urllib.error.HTTPError as exc:
         # A refusal is information: 401 is a bad key, 404 is a server that
@@ -429,6 +460,120 @@ def _model_names(payload: str) -> list[str]:
         return []
     return [str(e.get("id")) for e in entries
             if isinstance(e, dict) and e.get("id")][:20]
+
+
+def _model_windows(payload: str) -> dict[str, int]:
+    """``id → max_model_len`` for every model the listing sizes.
+
+    vLLM's ``/v1/models`` carries ``max_model_len``; OpenAI's and
+    llama-swap's do not. Absent is absent — nothing is guessed here.
+    """
+    try:
+        data = json.loads(payload)
+    except ValueError:
+        return {}
+    entries = data.get("data") if isinstance(data, dict) else None
+    if not isinstance(entries, list):
+        return {}
+    windows: dict[str, int] = {}
+    for e in entries[:50]:
+        if not isinstance(e, dict) or not e.get("id"):
+            continue
+        raw = e.get("max_model_len")
+        try:
+            window = int(raw) if raw is not None else 0
+        except (TypeError, ValueError):
+            continue
+        if window > 0:
+            windows[str(e["id"])] = window
+    return windows
+
+
+def _fmt_window(tokens: int) -> str:
+    return f"{tokens // 1024}K ctx" if tokens >= 1024 else f"{tokens} ctx"
+
+
+def _profiles_for(endpoint: str, default_models: set[str]) -> dict[str, dict[str, Any]]:
+    """The model table for one connection row.
+
+    Everything recorded for the endpoint, plus a row for each model name a
+    plugin defaults to — filled from the shipped table when there is one,
+    otherwise blank with ``source: none`` so the gap is visible.
+    """
+    try:
+        stored = connection_store.model_profiles(endpoint)
+    except connection_store.ConnectionError_:
+        stored = {}
+    # ``stored`` says whether there is a row to forget; ``source`` says who
+    # set the window. They differ for a shipped alias whose thinking was
+    # typed by hand.
+    rows = {alias: {**profile, "stored": True} for alias, profile in stored.items()}
+    for alias in sorted(a for a in default_models if a):
+        if alias in rows:
+            continue
+        shipped = connection_store.shipped_profile(alias)
+        rows[alias] = {**shipped, "stored": False} if shipped else {
+            "context_window": 0, "thinking": "",
+            "no_sampling_params": False, "source": "none", "stored": False,
+        }
+    return dict(sorted(rows.items()))
+
+
+def set_model_profile(body: dict) -> tuple[int, dict, bytes]:
+    """POST /api/connections/models — record a model's context window and
+    quirks for one endpoint. Body ``{"endpoint", "model", "context_window"?,
+    "thinking"?, "no_sampling_params"?}``; a field left out keeps its value.
+    """
+    body = body or {}
+    endpoint = str(body.get("endpoint") or "").strip()
+    model = str(body.get("model") or "").strip()
+    window = body.get("context_window")
+    if isinstance(window, str):
+        window = window.strip().replace(",", "").replace("_", "") or None
+    thinking = body.get("thinking")
+    no_sampling = body.get("no_sampling_params")
+    try:
+        profile = connection_store.set_model_profile(
+            endpoint, model,
+            context_window=window if window not in (None, "") else None,
+            thinking=str(thinking) if thinking is not None else None,
+            no_sampling_params=bool(no_sampling) if no_sampling is not None else None,
+        )
+    except connection_store.ConnectionError_ as exc:
+        return _json(400, {"error": str(exc)})
+    except OSError as exc:
+        return _json(500, {"error": f"could not write the connection store: {exc}"})
+    window_note = (
+        f"{profile['context_window']:,} tokens" if profile["context_window"]
+        else "window unknown — the token budget stays off for it"
+    )
+    return _json(200, {
+        "ok": True,
+        "profile": profile,
+        "model_profiles": _profiles_for(endpoint, set()),
+        "next": f"Saved. {model}: {window_note}. Applies to the next run — no restart.",
+    })
+
+
+def remove_model_profile(body: dict) -> tuple[int, dict, bytes]:
+    """POST /api/connections/models/remove — forget one recorded profile.
+    A shipped default, if there is one for the alias, shows again."""
+    body = body or {}
+    endpoint = str(body.get("endpoint") or "").strip()
+    model = str(body.get("model") or "").strip()
+    try:
+        removed = connection_store.remove_model_profile(endpoint, model)
+    except connection_store.ConnectionError_ as exc:
+        return _json(400, {"error": str(exc)})
+    except OSError as exc:
+        return _json(500, {"error": f"could not write the connection store: {exc}"})
+    if not removed:
+        return _json(404, {"error": f"nothing recorded for {model!r} at {endpoint}"})
+    return _json(200, {
+        "ok": True,
+        "model_profiles": _profiles_for(endpoint, set()),
+        "next": f"Forgot {model}. A shipped default, if any, applies again.",
+    })
 
 
 # ── credentials ──────────────────────────────────────────────────────

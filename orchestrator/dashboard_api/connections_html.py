@@ -58,6 +58,17 @@ select { font:inherit; font-size:.85em; padding:4px 8px; border:1px solid #ced4d
   border-radius:4px; }
 .hint { font-size:.76em; color:#868e96; margin-top:2px; }
 .mine { background:#e7f5ff; color:#1864ab; }
+.models-wrap { margin-top:10px; padding-top:10px; border-top:1px dashed #e4e7eb; }
+table.models { width:100%; border-collapse:collapse; margin-top:6px; font-size:.84em; }
+table.models th { text-align:left; font-weight:600; color:#666; font-size:.9em;
+  padding:4px 6px; border-bottom:1px solid #e4e7eb; white-space:nowrap; }
+table.models td { padding:4px 6px; border-bottom:1px solid #f1f3f5; vertical-align:middle; }
+table.models input[type=number] { width:110px; }
+table.models input[type=text] { width:170px; }
+table.models select { padding:2px 6px; }
+.src { font-size:.74em; white-space:nowrap; }
+.src.manual { color:#1864ab; } .src.probe { color:#2b8a3e; }
+.src.shipped { color:#868e96; } .src.none { color:#e03131; }
 """
 
 _JS = r"""
@@ -139,6 +150,91 @@ async function login(conn, card, button) {
   say(card, data.ok ? data.detail : `${data.detail}  ${data.command}`, !!data.ok);
 }
 
+// ── model profiles ────────────────────────────────────────────
+// The context window each alias runs at is a fact about the server (KV
+// cache), not the graph. Local nodes read it to budget max_tokens before
+// every call; an unknown window means the budget is off for that alias.
+
+const THINKING = ['', 'off', 'low', 'medium', 'high'];
+const SRC_TEXT = { manual:'set by you', probe:'read from the server',
+                   shipped:'shipped default', none:'unknown — budget off' };
+
+function modelRow(conn, card, alias, prof, isNew) {
+  const suffix = isNew ? `new-${conn.id}` : `${conn.id}-${alias}`;
+  const name = isNew
+    ? el('input', { type:'text', placeholder:'model alias, as the server names it',
+                    'data-testid':`model-alias-${conn.id}` })
+    : el('code', {}, alias);
+  const win = el('input', { type:'number', min:'0', step:'1024', placeholder:'tokens',
+                            'data-testid':`model-window-${suffix}` });
+  if (prof.context_window) win.value = String(prof.context_window);
+  const think = el('select', { 'data-testid':`model-thinking-${suffix}` },
+    THINKING.map(t => el('option', { value:t }, t || '(no opinion)')));
+  think.value = prof.thinking || '';
+  const noSamp = el('input', { type:'checkbox', 'data-testid':`model-nosamp-${suffix}` });
+  noSamp.checked = !!prof.no_sampling_params;
+
+  const save = el('button', { class:'primary', 'data-testid':`model-save-${suffix}` }, 'Save');
+  save.addEventListener('click', async () => {
+    const model = isNew ? name.value.trim() : alias;
+    if (!model) { say(card, 'Give the model an alias first.', false); return; }
+    const body = { endpoint: conn.id, model, thinking: think.value,
+                   no_sampling_params: noSamp.checked };
+    if (win.value.trim() !== '') body.context_window = win.value.trim();
+    save.disabled = true;
+    const { data } = await api('/api/connections/models', body);
+    save.disabled = false;
+    if (data.error) { say(card, data.error, false); return; }
+    conn.model_profiles = Object.assign({}, conn.model_profiles, data.model_profiles);
+    render();
+    const again = document.querySelector(`[data-conn="${CSS.escape(conn.id)}"]`);
+    if (again) say(again, data.next, true);
+  });
+
+  const actions = [save];
+  if (!isNew && prof.stored) {
+    const forget = el('button', { 'data-testid':`model-forget-${suffix}` }, 'Forget');
+    forget.addEventListener('click', async () => {
+      const { data } = await api('/api/connections/models/remove',
+        { endpoint: conn.id, model: alias });
+      if (data.error) { say(card, data.error, false); return; }
+      await load();
+    });
+    actions.push(forget);
+  }
+  return el('tr', { 'data-model': alias || '' },
+    el('td', {}, name),
+    el('td', {}, win),
+    el('td', {}, think),
+    el('td', {}, noSamp),
+    el('td', {}, el('span', { class:`src ${prof.source || 'none'}` },
+      isNew ? '' : (SRC_TEXT[prof.source] || prof.source || ''))),
+    el('td', {}, el('div', { class:'actions' }, actions)));
+}
+
+function renderModels(conn, card) {
+  const profiles = conn.model_profiles || {};
+  const aliases = Object.keys(profiles);
+  const rows = aliases.map(a => modelRow(conn, card, a, profiles[a], false));
+  rows.push(modelRow(conn, card, '',
+    { context_window:0, thinking:'', no_sampling_params:false, source:'none' }, true));
+  const known = aliases.filter(a => profiles[a].context_window > 0).length;
+  const summary = aliases.length
+    ? `${known} of ${aliases.length} window${aliases.length > 1 ? 's' : ''} known.`
+    : 'No aliases yet.';
+  return el('div', { class:'models-wrap', 'data-testid':`models-${conn.id}` },
+    el('div', { class:'muted' },
+      'Model profiles — the context window each alias runs at. Local nodes '
+      + 'budget max_tokens against it before every call; an unknown window '
+      + 'turns the budget off. Test fills it in when the server reports '
+      + 'max_model_len, and never overwrites what you typed. ' + summary),
+    el('table', { class:'models' },
+      el('thead', {}, el('tr', {},
+        ['model', 'context window', 'thinking', 'no sampling params', 'source', '']
+          .map(h => el('th', {}, h)))),
+      el('tbody', {}, rows)));
+}
+
 function renderConnection(conn) {
   const card = el('div', { class:'card', 'data-conn': conn.id });
   const testBtn = el('button', { 'data-testid':`test-${conn.id}` }, 'Test');
@@ -182,6 +278,10 @@ function renderConnection(conn) {
     ),
     el('div', { class:'actions' }, actions),
   ));
+
+  // The model table only on HTTP endpoints: a CLI vendor manages its own
+  // context, and there is nothing to budget against.
+  if (conn.kind === 'http') card.appendChild(renderModels(conn, card));
 
   // A key field only where a key is the thing that would fix it.
   if (conn.key && conn.key.needs_key) {
