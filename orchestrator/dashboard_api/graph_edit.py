@@ -416,6 +416,8 @@ def save_project_settings(project_name: str, body: dict) -> tuple[int, dict, byt
     - metadata: dict
     - beacon_config: dict
     - handoff_config: dict
+    - defaults: dict — project-wide node config (repo_path, thinking, …);
+      injected per node only where the plugin's constructor accepts the key
     - budget: dict
     - triggers: list
     - extensions: dict
@@ -442,6 +444,13 @@ def save_project_settings(project_name: str, body: dict) -> tuple[int, dict, byt
             if not isinstance(body["handoff_config"], dict):
                 return _json(400, {"error": "handoff_config must be an object"})
             updates["handoff_config"] = body["handoff_config"]
+        if "defaults" in body:
+            # The rest of the shape (non-empty string keys) is
+            # validate_graph's job, so a bad key comes back as a 400 with
+            # the validator's own words rather than a second wording here.
+            if not isinstance(body["defaults"], dict):
+                return _json(400, {"error": "defaults must be an object"})
+            updates["defaults"] = body["defaults"]
 
         graph_data = graph_to_dict(graph)
         if updates:

@@ -445,7 +445,7 @@ const App = {
     const projectBuf = ref({
       display_name: '', description: '', output_mode: 'both', required_handoff_mode: 'hardfail',
       metadata_json: '{}', beacon_config_json: '{}', budget_json: '{}',
-      triggers_json: '[]', extensions_json: '{}',
+      triggers_json: '[]', extensions_json: '{}', defaults_json: '{}',
     })
     const projectSave = ref({ saving: false, status: null })
     const widgetComponents = ref({})   // widget filename → resolved Vue component
@@ -1117,6 +1117,7 @@ const App = {
           budget_json: JSON.stringify(data.raw?.budget || {}, null, 2),
           triggers_json: JSON.stringify(data.raw?.triggers || [], null, 2),
           extensions_json: JSON.stringify(data.raw?.extensions || {}, null, 2),
+          defaults_json: JSON.stringify(data.raw?.project?.defaults || {}, null, 2),
         }
         if (!(background && projectBufIsDirty(previousRaw))) {
           projectBuf.value = freshProjectBuf
@@ -1158,7 +1159,8 @@ const App = {
         buf.beacon_config_json !== JSON.stringify(proj.beacon_config || {}, null, 2) ||
         buf.budget_json !== JSON.stringify(raw?.budget || {}, null, 2) ||
         buf.triggers_json !== JSON.stringify(raw?.triggers || [], null, 2) ||
-        buf.extensions_json !== JSON.stringify(raw?.extensions || {}, null, 2)
+        buf.extensions_json !== JSON.stringify(raw?.extensions || {}, null, 2) ||
+        buf.defaults_json !== JSON.stringify(proj.defaults || {}, null, 2)
     }
 
     function rehydrateBuffers(raw) {
@@ -1208,13 +1210,14 @@ const App = {
       if (!currentProject.value) return
       projectSave.value = { saving: true, status: null }
       try {
-        let metadata, beaconConfig, budget, triggers, extensions
+        let metadata, beaconConfig, budget, triggers, extensions, defaults
         try {
           metadata = JSON.parse(projectBuf.value.metadata_json || '{}')
           beaconConfig = JSON.parse(projectBuf.value.beacon_config_json || '{}')
           budget = JSON.parse(projectBuf.value.budget_json || '{}')
           triggers = JSON.parse(projectBuf.value.triggers_json || '[]')
           extensions = JSON.parse(projectBuf.value.extensions_json || '{}')
+          defaults = JSON.parse(projectBuf.value.defaults_json || '{}')
         } catch (e) {
           projectSave.value = { saving: false, status: { ok: false, msg: `Project JSON invalid: ${e.message}` } }
           return
@@ -1231,6 +1234,7 @@ const App = {
           budget,
           triggers,
           extensions,
+          defaults,
         }
         const res = await fetch(
           `/api/graph/project/save?project=${encodeURIComponent(currentProject.value)}`,
@@ -1270,6 +1274,16 @@ const App = {
         const next = obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {}
         const enforcers = Array.isArray(next.enforcers) ? next.enforcers : []
         return { ...next, enforcers: [...enforcers, { kind: 'noop', config: {} }] }
+      })
+    }
+
+    function addDefaultsTemplate() {
+      // The day-to-day setting from plan 0006: reaches every local-model
+      // node (gemma_local, gemma_staging, diff_aware_local_ai,
+      // response_validator) because their constructors accept these keys.
+      updateProjectJsonField('defaults_json', {}, obj => {
+        const next = obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {}
+        return { thinking: 'off', context_margin_tokens: 512, ...next }
       })
     }
 
@@ -3494,6 +3508,18 @@ const App = {
               h('option', { value: 'hardfail' }, 'hardfail'),
               h('option', { value: 'warn' }, 'warn'),
             ]),
+          ]),
+          h('div', { class: 'field' }, [
+            h('label', {}, 'defaults (JSON)'),
+            h('button', { class: 'add', 'data-testid': 'add-local-defaults', onClick: addDefaultsTemplate }, '+ Local-model defaults'),
+            h('textarea', {
+              'data-testid': 'project-defaults',
+              value: projectBuf.value.defaults_json,
+              style: 'min-height:90px',
+              onInput: ev => { projectBuf.value.defaults_json = ev.target.value },
+            }),
+            h('div', { class: 'muted', style: 'font-size:.8em;margin-top:2px' },
+              'Applied to every node whose plugin accepts the key — repo_path, work_orders_dir, thinking, context_margin_tokens, \u2026'),
           ]),
           h('div', { class: 'field' }, [
             h('label', {}, 'project metadata (JSON)'),

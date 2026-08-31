@@ -369,3 +369,31 @@ def test_create_project_seeds_zero_cost_enforcers(registry_stub, monkeypatch):
     assert litellm.config.get("daily_usd_cap") == 0.0
     counter = next(e for e in g.budget.enforcers if e.kind == "claude_counter")
     assert counter.config.get("max_dispatches_per_day") == 0
+
+
+def test_save_project_settings_updates_project_defaults(registry_stub):
+    """Plan 0006: `"defaults": {"thinking": "off"}` is the day-to-day
+    setting for the local-model token budget, so the settings panel must be
+    able to write it — before this, defaults could only be edited in the
+    graph JSON on disk."""
+    status, _, body = ge.save_project_settings("p", {
+        "defaults": {"thinking": "off", "context_margin_tokens": 1024},
+    })
+    assert status == 200
+    saved = registry_stub["saved"][-1]
+    assert saved.project.defaults == {"thinking": "off", "context_margin_tokens": 1024}
+    assert json.loads(body.decode())["ok"] is True
+
+
+def test_save_project_settings_rejects_bad_defaults_type(registry_stub):
+    status, _, body = ge.save_project_settings("p", {"defaults": ["thinking"]})
+    assert status == 400
+    assert "defaults must be an object" in body.decode()
+
+
+def test_save_project_settings_rejects_a_bad_defaults_key_via_the_validator(registry_stub):
+    """Key validation deliberately stays in validate_graph, so the 400
+    carries the validator's own wording."""
+    status, _, body = ge.save_project_settings("p", {"defaults": {"": "x"}})
+    assert status == 400
+    assert "defaults" in body.decode()
