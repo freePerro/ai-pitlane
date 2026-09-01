@@ -15,9 +15,12 @@ button, and most cap paid spend at `$0.00`.
 Grounded 2026-08-30 against the code on the `design-surface` branch. Where
 this file and the code disagree, the code wins.
 
+![AI Pitlane dashboard showing the active cc-v2-alembic graph, palette, runbar and inspector.](assets/dashboard.png)
+
 ## Contents
 
 - [Highlights](#highlights)
+- [What you can build with it](#what-you-can-build-with-it)
 - [Install and set up](#install-and-set-up)
 - [How to use](#how-to-use)
 - [Starter graphs](#starter-graphs)
@@ -45,6 +48,32 @@ this file and the code disagree, the code wins.
   monitor graphs without the browser.
 - Design docs — markdown with mermaid — rendered at `/design`, kept off the
   executable canvas on purpose.
+
+## What you can build with it
+
+AI Pitlane is useful as a production runner, but it is also a local lab for
+composing different kinds of agent work:
+
+- **Repeatable coding pipelines**: turn a work-order into a graph that picks
+  the task, writes the prompt, implements, checks, classifies failure and
+  writes status.
+- **Specialist lanes**: build separate paths for migrations, tests, APIs,
+  frontend polish, docs, red-team review or any other recurring craft.
+- **Model bakeoffs**: run the same workflow through Codex, Claude, local vLLM
+  models or other backends without rewiring the graph.
+- **Creative review rooms**: send an idea through different lenses — architect,
+  skeptic, stylist, security reviewer, product reviewer — and synthesize what
+  comes back.
+- **An idea wind tunnel**: score a proposal for feasibility, cost, risk,
+  implementation shape and delight before committing to a build.
+- **A software studio board**: treat each node as a station in a production
+  line — draft, critique, revise, validate, package, report.
+- **Living design docs**: keep architecture drawings, rejected alternatives and
+  "what we believed then" notes in `/design`, away from the executable canvas.
+- **Agent debugging microscopes**: inspect every node's inputs, outputs,
+  duration, errors and budget state after a run.
+- **Programmable orchestration**: let an AI client use the MCP/API surface to
+  create, inspect, annotate and monitor graphs without driving the browser.
 
 ---
 

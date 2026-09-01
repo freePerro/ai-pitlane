@@ -339,7 +339,7 @@ _REF_ROUTES = r"""
     <tr><td><code>GET /api/files</code>, <code>/api/files/&lt;path&gt;</code></td><td>JSON</td><td>Plugin source files, for the in-browser plugin editor.</td></tr>
     <tr><td><code>GET /api/fs/ls</code></td><td>JSON</td><td>Directory listing for the file/target picker dialogs.</td></tr>
     <tr><td><code>GET /api/repos/discover</code></td><td>JSON</td><td>Git checkouts found nearby, offered in the launch panel's target-repo box.</td></tr>
-    <tr><td><code>POST /api/watchdog/check</code></td><td>JSON</td><td>One-shot trigger evaluation without starting the watchdog.</td></tr>
+    <tr><td><code>GET /api/watchdog/check</code></td><td>JSON</td><td>Legacy watchdog diagnostics: systemd unit state, socket reachability and matching processes.</td></tr>
     <tr><td><code>GET /api/watchdog/journal</code></td><td>JSON</td><td>Watchdog log lines — what the Journal button opens.</td></tr>
     <tr><td><code>POST /api/watchdog/reload-plugins</code></td><td>JSON</td><td>Re-import plugins in the running watchdog, without restarting it.</td></tr>
   </tbody>
