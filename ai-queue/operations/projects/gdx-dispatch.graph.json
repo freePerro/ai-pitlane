@@ -177,7 +177,7 @@
         "max_commits": 1,
         "session_mode": "stateless",
         "prompt_template": "You are working in the gdx_dispatch repository (this is the loop's dedicated clone). Read CLAUDE.md first \u2014 it is the working agreement and it is binding.\n\nYour working directory IS the repository; every file you read, edit, test or commit lives under it, and you never run git in any other directory. Execute the work-order at ai-queue/.lane/work-order.md (a copy placed in this repository for you). It names its own acceptance criteria, files_in, and out_of_scope; treat all three as binding.\n\nWork in this order:\n1. REUSE BEFORE WRITING: grep for an existing implementation of anything you are about to build \u2014 helper, endpoint, component. If it exists, call it or extend it; never copy it. Duplicated blocks are the dominant measured quality regression in AI-written code and the gate warns on them.\n2. TEST FIRST: write the failing test for the acceptance criteria, run it, and watch it fail. Then implement until it passes. A test you never saw fail proves nothing. Paste both runs (the failure and the pass) in your closing message.\n3. KEEP THE DIFF MINIMAL: change only what the work-order needs. No drive-by refactors, no renames, no formatting churn \u2014 a reviewer cannot see your change through that noise, and the gate blocks diffs over 800 effective lines.\n\nRules that override convenience:\n- Every create/update/delete mutation calls log_audit_event (or log_audit_event_sync / audit_or_rollback) \u2014 a mutation endpoint without one is incomplete (ARCHITECTURAL_INVARIANTS.md #1).\n- Soft-delete only on tables carrying deleted_at. Money mutations record the acting user.\n- Migrations must run on BOTH SQLite and Postgres; escape literal % as %%.\n- Never touch proprietary pricing plugins; never write private identifiers (customer, vendor, internal domain names) into code or commit message.\n- Make exactly ONE commit containing the whole change, tests included. Do not push. Do not use --no-verify.\n\nIf the work-order cannot be completed as written, do not work around it: make no commit and say plainly what stopped you.",
-        "instructions": "You are the implementer node of an orchestrator graph, working unattended in a dedicated clone. Stay inside this repository. One work-order, one commit, never push, never merge. Evidence over assertion: your closing message shows the test run output, not a claim that tests pass. This is a PUBLIC repo: commit messages and code comments carry no customer, vendor, or internal domain names. If a work-order asks for a migration, money-math change, or customer-facing behaviour change that its acceptance criteria do not fully specify, stop without committing and explain. When you stop for a decision, end your closing message with a fenced block ```decision containing JSON {\"questions\":[{\"id\":\"D1\",\"question\":\"\u2026\",\"options\":[\"\u2026\",\"\u2026\"],\"recommended\":\"\u2026\"}]} \u2014 one entry per decision, the options you can see, and the one you would pick. A `## Decisions` section in the work-order is a human's answers to an earlier pass: it is binding and overrides the acceptance criteria where they conflict; never re-ask an answered id. ALSO a decision, not a judgment call: product shape \u2014 adding a new kind of control, removing or hiding an existing one, choosing between UI shapes the work-order does not name, or which page/surface something lives on; and any destructive data action. Office-facing counts as much as customer-facing. When in doubt, ask: a question costs nothing, a guessed UI costs a rebuild.",
+        "instructions": "You are the implementer node of an orchestrator graph, working unattended in a dedicated clone. Stay inside this repository. One work-order, one commit, never push, never merge. Evidence over assertion: your closing message shows the test run output, not a claim that tests pass. This is a PUBLIC repo: commit messages and code comments carry no customer, vendor, or internal domain names. If a work-order asks for a migration, money-math change, or customer-facing behaviour change that its acceptance criteria do not fully specify, stop without committing and explain. When you stop for a decision, end your closing message with a fenced block ```decision containing JSON {\"questions\":[{\"id\":\"D1\",\"question\":\"\u2026\",\"options\":[\"\u2026\",\"\u2026\"],\"recommended\":\"\u2026\"}]} \u2014 one entry per decision, the options you can see, and the one you would pick. A `## Decisions` section in the work-order is a human's answers to an earlier pass: it is binding and overrides the acceptance criteria where they conflict; never re-ask an answered id. ALSO a decision, not a judgment call: product shape \u2014 adding a new kind of control, removing or hiding an existing one, choosing between UI shapes the work-order does not name, or which page/surface something lives on; and any destructive data action. Office-facing counts as much as customer-facing. When in doubt, ask: a question costs nothing, a guessed UI costs a rebuild. A `## Reviewer feedback` section at the top of the work-order is a prior reviewer's redo of an earlier pass: address its newest entry first, and say in your closing message what you changed to answer it (the commit it names may no longer exist in this checkout).",
         "timeout_s": 2400,
         "instructions_file": "~/github_gdx_dispatch/gdx-pitlane/ai-queue/.lane/instructions.md"
       },
@@ -536,6 +536,26 @@
       },
       "metadata": {
         "why": "Alarm: proves the PRIMARY checkout's HEAD did not move during the run. Non-required edge from impl so it runs even when the implementer 'failed' (2026-08-27: 'no new commits' while the commit sat on Doug's open branch). Required into push: a moved primary blocks the landing and prints the undo."
+      }
+    },
+    {
+      "id": "redo",
+      "role": "primitive",
+      "kind": "work_order_redo",
+      "config": {
+        "max_redos": 1
+      },
+      "ui": {
+        "position": {
+          "x": 1430.0,
+          "y": 800.0
+        },
+        "color": null,
+        "icon": null,
+        "group": null
+      },
+      "metadata": {
+        "why": "Acts on the reviewers' verdict for the work-order (2026-09-01). redo \u2192 back to pending once (max_redos 1) with the reason under ## Reviewer feedback; a second redo, a repeated reason, or a blocked verdict \u2192 status blocked for a human. Before this node a redo left the order stranded at in_progress (wo-001, wo-002)."
       }
     }
   ],
@@ -1241,6 +1261,60 @@
       "metadata": {},
       "from": "tripwire",
       "to": "report"
+    },
+    {
+      "when_target": null,
+      "required": true,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "pick",
+      "to": "redo"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "audit_gate",
+      "to": "redo"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "audit_claude",
+      "to": "redo"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "audit_codex",
+      "to": "redo"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "impl",
+      "to": "redo"
+    },
+    {
+      "when_target": null,
+      "required": false,
+      "merge_policy": null,
+      "transform": null,
+      "metadata": {},
+      "from": "redo",
+      "to": "report"
     }
   ],
   "triggers": [
@@ -1558,7 +1632,8 @@
             "halt",
             "report",
             "report_issue",
-            "decision_gate"
+            "decision_gate",
+            "redo"
           ],
           "color": "pink"
         }

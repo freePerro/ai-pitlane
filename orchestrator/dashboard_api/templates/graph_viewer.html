@@ -3099,6 +3099,26 @@ const App = {
                 + (w.depends_on.length ? ` · needs ${w.depends_on.join(', ')}` : ''),
             }, [
               h('span', { style: 'flex:1' }, w.file),
+              // Rework counters kept on the order (2026-09-01): every pick is
+              // an attempt; only a reviewer redo bumps redo_count. Shown only
+              // when non-zero — a fresh order has nothing to say here.
+              w.redo_count
+                ? h('span', { class: 'pill', style: 'background:#fff3bf;color:#7a5a00',
+                    title: 'reviewer redos — see ## Reviewer feedback in the order' },
+                    `redo ×${w.redo_count}`)
+                : null,
+              w.attempts > 1
+                ? h('span', { class: 'pill', style: 'background:#e7f5ff;color:#1864ab',
+                    title: 'times the picker dispatched this order' }, `${w.attempts} attempts`)
+                : null,
+              w.spent_usd
+                ? h('span', { class: 'pill', style: 'background:#f1f3f5;color:#495057',
+                    title: 'accumulated cost from usage records' }, `$${Number(w.spent_usd).toFixed(2)}`)
+                : null,
+              w.convergence_warning
+                ? h('span', { class: 'pill', style: 'background:#ffe3e3;color:#c92a2a',
+                    title: `${w.attempts} attempts and no accept — a spiral in progress` }, '⚠ no accept')
+                : null,
               h('span', {
                 class: 'pill',
                 style: _WO_STATUS_STYLE[w.status] || 'background:#f1f3f5;color:#868e96',
@@ -3189,6 +3209,43 @@ const App = {
     // "we also need a way to keep track of how much context it has used and
     // what model it is using" — a number in state.json is not keeping track,
     // so it gets a card of its own next to the node's history.
+    // What the node spent — state.json schema 2 (2026-09-01). The model that
+    // answered, tokens in and out, dollars, and whether the numbers came from
+    // the server or are this repo's estimate. Absent is shown as absent: a
+    // node that metered nothing gets no card, not a row of zeros.
+    function renderNodeUsage(n) {
+      const rows = nodeRunHistory(n.id)
+      const withUsage = rows.find(r => r.output && r.output.usage)
+      if (!withUsage) return null
+      const u = withUsage.output.usage
+      const field = (label, value) => value === null || value === undefined || value === ''
+        ? null
+        : h('div', { class: 'field' }, [h('label', {}, label), h('span', {}, String(value))])
+      const tok = v => typeof v === 'number' ? v.toLocaleString() : null
+      const tokens = (tok(u.input_tokens) !== null || tok(u.output_tokens) !== null)
+        ? `${tok(u.input_tokens) ?? '?'} in → ${tok(u.output_tokens) ?? '?'} out`
+        : null
+      const estimate = (typeof u.estimated_input_tokens === 'number' && typeof u.input_tokens === 'number' && u.input_tokens > 0)
+        ? `${u.estimated_input_tokens.toLocaleString()} in (${Math.round(100 * u.estimated_input_tokens / u.input_tokens)}% of actual)`
+        : null
+      const window = (typeof u.window === 'number' && u.window > 0)
+        ? `${u.window.toLocaleString()} (${u.window_source || 'unknown'}) · max_tokens ${u.max_tokens}`
+        : null
+      return h('div', { class: 'runs-card' }, [
+        h('h3', {}, 'Usage'),
+        field('model', u.model || 'unknown'),
+        field('tokens', tokens),
+        field('estimate was', estimate),
+        field('window', window),
+        field('cost', typeof u.cost_usd === 'number' ? `$${u.cost_usd.toFixed(4)}` : null),
+        field('source', u.source === 'estimate' ? 'estimated — the server sent no usage' : (u.source || null)),
+        field('finish', u.finish_reason || null),
+        withUsage.run && withUsage.run.run_id
+          ? h('p', { class: 'muted' }, `from run ${withUsage.run.run_id}`)
+          : null,
+      ])
+    }
+
     function renderNodeSession(n) {
       const rows = nodeRunHistory(n.id)
       const withSession = rows.find(r => r.output && r.output.output_data
@@ -3627,6 +3684,7 @@ const App = {
             }, saveStatus.value.msg)
           : null,
         renderNodeSession(n),
+        renderNodeUsage(n),
         renderNodeRunHistory(n),
       ])
     }

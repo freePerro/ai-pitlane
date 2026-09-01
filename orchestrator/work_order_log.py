@@ -17,8 +17,9 @@ heading, so a slice picked three times showed::
 
 which is a log running backwards. Entries now append at the **end** of the
 section, so it reads top-to-bottom like every other log. Safe to change:
-the only reader, ``halt_detector_consecutive_redo``, *counts* entries rather
-than ordering them.
+nothing orders on this section — ``halt_detector_consecutive_redo`` reads
+the frontmatter ``redo_count`` (since 2026-09-01), and the decision gate
+counts ``status -> needs_decision`` flips wherever they sit.
 
 **The note was hardcoded in one writer and rich in the other.**
 ``work_order_picker`` always wrote "picked by orchestrator

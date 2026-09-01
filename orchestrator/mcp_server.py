@@ -5,7 +5,7 @@ small JSON-RPC surface MCP clients need for local stdio tools:
 initialize, tools/list, tools/call, and ping.
 """
 from __future__ import annotations
-from orchestrator.mcp_tools._helpers import ToolError, _activity_for_run, _apply_graph_ops, _check_plugin_file, _check_source_for_paid_endpoint, _deep_merge, _docker_container_status, _dry_run, _edge_from_args, _error, _git_changed_files, _graph_preview, _handler_text, _http_json, _infer_repo_path, _json_handler_payload, _json_safe, _load_snapshot, _load_template, _mutation_note, _node_from_template, _node_index, _plugin_authoring_guide_payload, _plugin_class, _position_from_args, _project_bundle_path, _project_graph_path, _read_run_state, _red_team_diff_graph, _run_dir, _run_json_handler, _safe_artifact_path, _safe_name, _safe_snapshot_name, _save_graph_once, _save_graph_with_node, _save_template_payload, _snapshot_root, _substitute_params, _sum_costs, _template_path, _write_run_control, handle_message
+from orchestrator.mcp_tools._helpers import ToolError, _activity_for_run, _apply_graph_ops, _check_plugin_file, _check_source_for_paid_endpoint, _deep_merge, _docker_container_status, _dry_run, _edge_from_args, _error, _git_changed_files, _graph_preview, _handler_text, _http_json, _infer_repo_path, _json_handler_payload, _json_safe, _load_snapshot, _load_template, _mutation_note, _node_from_template, _node_index, _plugin_authoring_guide_payload, _plugin_class, _position_from_args, _project_bundle_path, _project_graph_path, _read_run_state, _red_team_diff_graph, _run_dir, _run_json_handler, _safe_artifact_path, _safe_name, _safe_snapshot_name, _save_graph_once, _save_graph_with_node, _save_template_payload, _snapshot_root, _substitute_params, _node_cost, _template_path, _write_run_control, handle_message
 
 import dataclasses
 import contextlib
@@ -1498,13 +1498,36 @@ def tool_run_cost(args: dict[str, Any]) -> dict[str, Any]:
     nodes = []
     total_duration = 0.0
     total_cost = 0.0
+    total_in = 0
+    total_out = 0
+    metered = 0
     for node_id, out in (run.get("outputs") or {}).items():
         duration = float(out.get("duration_seconds") or 0.0)
-        cost = _sum_costs(out.get("output_data"))
+        cost, cost_source = _node_cost(out)
+        usage = out.get("usage") if isinstance(out.get("usage"), dict) else None
         total_duration += duration
         total_cost += cost
-        nodes.append({"node_id": node_id, "duration_seconds": duration, "cost_usd": cost})
-    return {"run_id": run_id, "wall_time_seconds": total_duration, "cost_usd": total_cost, "nodes": nodes}
+        if usage:
+            metered += 1
+            if isinstance(usage.get("input_tokens"), (int, float)):
+                total_in += int(usage["input_tokens"])
+            if isinstance(usage.get("output_tokens"), (int, float)):
+                total_out += int(usage["output_tokens"])
+        nodes.append({
+            "node_id": node_id, "duration_seconds": duration,
+            "cost_usd": cost, "cost_source": cost_source, "usage": usage,
+        })
+    return {
+        "run_id": run_id,
+        "schema_version": run.get("schema_version"),
+        "graph_sha256": run.get("graph_sha256"),
+        "wall_time_seconds": total_duration,
+        "cost_usd": total_cost,
+        "input_tokens": total_in,
+        "output_tokens": total_out,
+        "nodes_metered": metered,
+        "nodes": nodes,
+    }
 
 
 def tool_run_diff_summary(args: dict[str, Any]) -> dict[str, Any]:
@@ -3100,7 +3123,7 @@ TOOLS.update({
     "get_run_nodes": ("Return compact per-node run status.", _schema({"run_id": {"type": "string"}}, ["run_id"]), tool_get_run_nodes),
     "list_runs": ("List recent runs with project/status/since filters.", _schema({"project": {"type": "string"}, "status": {"type": "string"}, "since": {"type": "string"}, "limit": {"type": "integer"}}), tool_list_runs),
     "run_logs": ("Read per-run or per-node log files when present.", _schema({"run_id": {"type": "string"}, "node_id": {"type": "string"}}, ["run_id"]), tool_run_logs),
-    "run_cost": ("Roll up run duration and emitted cost_usd fields.", _schema({"run_id": {"type": "string"}}, ["run_id"]), tool_run_cost),
+    "run_cost": ("Roll up one run: wall time, tokens and dollars from each node's usage record (state.json schema 2); older runs fall back to session.run_cost_usd, then any cost_usd field. Reach for it before comparing two runs or raising a cap.", _schema({"run_id": {"type": "string"}}, ["run_id"]), tool_run_cost),
     "run_diff_summary": ("Compare a run to the previous complete run for the same project.", _schema({"run_id": {"type": "string"}}, ["run_id"]), tool_run_diff_summary),
     "apply_graph_diff": ("Apply a transactional multi-op graph patch.", _schema({"project": {"type": "string"}, "ops": {"type": "array"}, **_DRY_RUN_PROPS}, ["ops"]), tool_apply_graph_diff),
     "clone_node": ("Clone one node with config and UI carried over.", _schema({"project": {"type": "string"}, "node_id": {"type": "string"}, "new_id": {"type": "string"}, "dx": {"type": "number"}, "dy": {"type": "number"}, **_DRY_RUN_PROPS}, ["node_id", "new_id"]), tool_clone_node),

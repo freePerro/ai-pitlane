@@ -136,6 +136,9 @@ def list_work_orders(project_name: str) -> tuple[int, dict, bytes]:
         deps = frontmatter.get("depends_on") or []
         if not isinstance(deps, list):
             deps = [str(deps)]
+        attempts = _int_or_zero(frontmatter.get("attempts"))
+        redo_count = _int_or_zero(frontmatter.get("redo_count"))
+        last_verdict = str(frontmatter.get("last_verdict") or "").strip() or None
         entry: dict[str, Any] = {
             "file": path.name,
             "slice_id": str(frontmatter.get("slice_id") or path.stem),
@@ -143,6 +146,20 @@ def list_work_orders(project_name: str) -> tuple[int, dict, bytes]:
             "priority": _priority_of(frontmatter),
             "depends_on": [str(d) for d in deps],
             "eligible": status == "pending",
+            # The rework counters the picker and the redo node keep on the
+            # order itself (2026-09-01). attempts counts every pick; redo_count
+            # only reviewer redos — the gap between them is crash re-dispatch.
+            "attempts": attempts,
+            "redo_count": redo_count,
+            "spent_usd": _float_or_zero(frontmatter.get("spent_usd")),
+            "last_verdict": last_verdict,
+            # v1's leading indicator, back: many attempts and still no accept
+            # is a spiral in progress, whatever the redo counter says.
+            "convergence_warning": (
+                attempts >= CONVERGENCE_ATTEMPTS
+                and last_verdict != "accept"
+                and status in ("pending", "in_progress")   # still spinning, not parked
+            ),
         }
         if status == NEEDS_DECISION:
             # The questions ride along so the dashboard can render the form
@@ -155,7 +172,50 @@ def list_work_orders(project_name: str) -> tuple[int, dict, bytes]:
                                 e["file"]))
     return _json(200, {
         "dir": str(directory), "exists": True, "work_orders": entries,
+        "summary": _rework_summary(entries),
     })
+
+
+#: Attempts at which an order with no accept is flagged — v1's
+#: ``CONVERGENCE_THRESHOLD`` (work_report.py, 2026-04-17), unchanged.
+CONVERGENCE_ATTEMPTS = 5
+
+
+def _int_or_zero(value: Any) -> int:
+    try:
+        return int(str(value if value is not None else 0).strip().strip("\"'"))
+    except ValueError:
+        return 0
+
+
+def _float_or_zero(value: Any) -> float:
+    try:
+        return float(str(value if value is not None else 0).strip().strip("\"'"))
+    except ValueError:
+        return 0.0
+
+
+def _rework_summary(entries: list[dict[str, Any]]) -> dict[str, Any]:
+    """The queue's rework picture in one object — the Jira/DORA shape.
+
+    ``redo_rate`` is orders sent back at least once over orders that have a
+    verdict at all; an order nobody has reviewed is not a first-time-right.
+    ``stuck_in_progress`` is the strand this work exists to stop.
+    """
+    judged = [e for e in entries if e.get("last_verdict")]
+    with_redo = [e for e in entries if (e.get("redo_count") or 0) >= 1]
+    return {
+        "orders": len(entries),
+        "judged": len(judged),
+        "with_redo": len(with_redo),
+        "redo_rate": round(len(with_redo) / len(judged), 3) if judged else 0.0,
+        "redos_total": sum(int(e.get("redo_count") or 0) for e in entries),
+        "attempts_total": sum(int(e.get("attempts") or 0) for e in entries),
+        "spent_usd": round(sum(float(e.get("spent_usd") or 0.0) for e in entries), 4),
+        "blocked": sum(1 for e in entries if e.get("status") == "blocked"),
+        "stuck_in_progress": sum(1 for e in entries if e.get("status") == "in_progress"),
+        "convergence_warnings": [e["slice_id"] for e in entries if e.get("convergence_warning")],
+    }
 
 
 def create_work_order(project_name: str, body: dict) -> tuple[int, dict, bytes]:

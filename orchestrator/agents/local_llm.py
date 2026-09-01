@@ -51,7 +51,7 @@ from __future__ import annotations
 
 import logging
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import requests
@@ -282,6 +282,79 @@ class ChatResult:
     budget: Budget
     thinking: str
     finish_reason: str
+    # The metered record of this call — see :func:`usage_record`. Plugins copy
+    # it onto their result's ``usage`` field; the runtime copies that onto
+    # ``NodeOutput.usage``; state.json keeps it.
+    usage: dict[str, Any] = field(default_factory=dict)
+
+
+def _int_or_none(value: Any) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def usage_record(
+    *,
+    data: Any,
+    budget: Budget,
+    content: str,
+    model: str,
+    finish_reason: str,
+    endpoint: str = "",
+) -> dict[str, Any]:
+    """One call's metered record, in the one shape every node uses.
+
+    ``source`` says how the token counts were obtained. ``server`` when the
+    reply carried an OpenAI-style ``usage`` object — vLLM behind llama-swap
+    does (probed 2026-09-01: ``prompt_tokens``, ``completion_tokens``,
+    ``total_tokens``, ``completion_tokens_details.reasoning_tokens``).
+    ``estimate`` when it did not, in which case the counts are this module's
+    3.5-bytes/token guess and the record says so rather than passing a guess
+    off as a measurement.
+
+    ``estimated_input_tokens`` is always the pre-call estimate that
+    :func:`plan_budget` worked from, so every record measures the estimator
+    against the server — plan 0006 measured that ratio once ("3.4–4.0") and
+    nothing has checked it since. ``window`` / ``max_tokens`` /
+    ``window_source`` are the budget decision itself, kept so a run can show
+    its work (and so the context-cliff plan has numbers to read).
+
+    Local lanes cost nothing in vendor dollars: ``cost_usd`` is ``0.0`` and
+    present, because an absent cost reads as unknown.
+    """
+    payload = data if isinstance(data, dict) else {}
+    server = payload.get("usage")
+    server = server if isinstance(server, dict) else None
+    if server:
+        input_tokens = _int_or_none(server.get("prompt_tokens"))
+        output_tokens = _int_or_none(server.get("completion_tokens"))
+        source = "server"
+    else:
+        input_tokens = budget.prompt_tokens
+        output_tokens = estimate_tokens(content)
+        source = "estimate"
+    record: dict[str, Any] = {
+        "model": str(payload.get("model") or model),
+        "provider": "local_llm",
+        "endpoint": endpoint,
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "finish_reason": finish_reason,
+        "cost_usd": 0.0,
+        "source": source,
+        "estimated_input_tokens": budget.prompt_tokens,
+        "window": budget.window,
+        "max_tokens": budget.max_tokens,
+        "window_source": budget.window_source,
+    }
+    details = server.get("completion_tokens_details") if server else None
+    if isinstance(details, dict):
+        reasoning = _int_or_none(details.get("reasoning_tokens"))
+        if reasoning is not None:
+            record["reasoning_tokens"] = reasoning
+    return record
 
 
 def _body_text(resp: Any) -> str:
@@ -390,6 +463,10 @@ def chat(
     return ChatResult(
         content=content, budget=budget, thinking=effective_thinking,
         finish_reason=finish_reason,
+        usage=usage_record(
+            data=data, budget=budget, content=content, model=model,
+            finish_reason=finish_reason, endpoint=endpoint,
+        ),
     )
 
 

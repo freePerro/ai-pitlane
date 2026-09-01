@@ -251,3 +251,57 @@ def test_stream_run_returns_sse_snapshot(runs_dir: Path):
     text = body.decode()
     assert "event: run" in text
     assert f'"run_id": "{run_id}"' in text
+
+
+# ── 2026-09-01: usage records (state.json schema 2) ─────────────────────
+
+_USAGE = {"model": "qwen3.8-27b", "provider": "local_llm", "input_tokens": 11842,
+          "output_tokens": 1005, "finish_reason": "stop", "cost_usd": 0.0, "source": "server"}
+
+
+def test_get_run_nodes_exposes_the_usage_record(runs_dir: Path):
+    run_id = "graph-20260901T010000000000Z-p9"
+    _write_run_with_outputs(runs_dir, run_id, {
+        "rev": {"role": "reviewer", "kind": "x", "output_data": {"verdict": "accept"},
+                "duration_seconds": 1.0, "finished_at": "2026-09-01T01:00:01+00:00", "usage": _USAGE},
+        "quiet": {"role": "reviewer", "kind": "x", "output_data": {"verdict": "accept"},
+                  "duration_seconds": 1.0, "finished_at": "2026-09-01T01:00:02+00:00"},
+    })
+    status, _, body = rm.get_run_nodes(run_id)
+    nodes = json.loads(body)["nodes"]
+    assert status == 200
+    assert nodes["rev"]["usage"] == _USAGE
+    assert nodes["quiet"]["usage"] is None, "absent is not zero"
+
+
+def test_node_summary_falls_back_to_the_usage_line():
+    out = {"output": "Verdict(verdict='accept')", "output_data": {"verdict": "accept"}, "usage": _USAGE}
+    assert rm._node_summary(out) == "Verdict(verdict='accept') · qwen3.8-27b · 11,842→1,005 tok · $0.0000"
+    with_session = {**out, "output_data": {"session": {"model": "claude-opus-5", "total_cost_usd": 1.5}}}
+    assert rm._node_summary(with_session).endswith("claude-opus-5 · $1.5000"), "a session line still wins"
+    estimated = {**_USAGE, "source": "estimate"}
+    assert rm._node_usage_line(estimated).endswith("(estimated)")
+    assert rm._node_usage_line(None) == ""
+
+
+def test_compare_runs_reports_usage_deltas(runs_dir: Path):
+    left, right = "graph-20260901T010000000000Z-p1", "graph-20260901T020000000000Z-p2"
+    _write_run_with_outputs(runs_dir, left, {
+        "rev": {"role": "reviewer", "kind": "x", "output_data": {"verdict": "accept"},
+                "duration_seconds": 1.0, "usage": _USAGE},
+        "only_right": {"role": "reviewer", "kind": "x", "output_data": {"ok": True}, "duration_seconds": 1.0},
+    })
+    _write_run_with_outputs(runs_dir, right, {
+        "rev": {"role": "reviewer", "kind": "x", "output_data": {"verdict": "accept"},
+                "duration_seconds": 1.0,
+                "usage": {**_USAGE, "input_tokens": 12000, "output_tokens": 1000, "cost_usd": 0.01}},
+        "only_right": {"role": "reviewer", "kind": "x", "output_data": {"ok": True},
+                       "duration_seconds": 1.0, "usage": _USAGE},
+    })
+    status, _, body = rm.compare_runs(left, right)
+    assert status == 200
+    nodes = {n["node_id"]: n for n in json.loads(body)["nodes"]}
+    assert nodes["rev"]["usage_delta"] == {"input_tokens": 158, "output_tokens": -5, "cost_usd": 0.01}
+    assert nodes["rev"]["left_usage"] == _USAGE
+    assert nodes["only_right"]["usage_delta"] is None, "a delta against nothing is not zero"
+    assert nodes["only_right"]["left_usage"] is None and nodes["only_right"]["right_usage"] == _USAGE

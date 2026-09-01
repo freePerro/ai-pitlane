@@ -696,6 +696,28 @@ def _activity_for_run(row: dict[str, Any]) -> dict[str, Any]:
         ]
     return item
 
+def _node_cost(out: dict[str, Any]) -> tuple[float, str]:
+    """``(cost_usd, where it came from)`` for one node record in state.json.
+
+    Precedence: the node's ``usage`` record (schema 2, 2026-09-01) → an
+    agent node's ``session.run_cost_usd`` → the recursive scan for any
+    ``cost_usd`` key (the only source before 2026-09-01). The session step is
+    the fix for ``run_cost`` reporting $0.00 on a run whose implementer had
+    billed $3.21: the session writes ``run_cost_usd`` and the scan looked
+    for ``cost_usd``.
+    """
+    usage = out.get("usage")
+    if isinstance(usage, dict) and usage.get("cost_usd") is not None:
+        with contextlib.suppress(TypeError, ValueError):
+            return float(usage["cost_usd"]), "usage"
+    data = out.get("output_data")
+    session = data.get("session") if isinstance(data, dict) else None
+    if isinstance(session, dict) and session.get("run_cost_usd") is not None:
+        with contextlib.suppress(TypeError, ValueError):
+            return float(session["run_cost_usd"]), "session"
+    return _sum_costs(data), "scan"
+
+
 def _sum_costs(value: Any) -> float:
     if isinstance(value, dict):
         total = 0.0

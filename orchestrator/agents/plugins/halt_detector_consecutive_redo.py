@@ -1,12 +1,18 @@
-"""Halt detector: fires when any pending work-order has accumulated
-N or more `## Worker status updates` Manifest entries without progressing
-out of `pending`. Signal is "this slice has been re-dispatched too many
-times — stop and let Doug intervene."
+"""Halt detector: fires when any live work-order has been sent back
+``threshold`` or more times.
 
-Reads work-orders from a configured directory. Counts Manifest entries
-by looking for the literal `**The Delta:**` header inside the
-`## Worker status updates` section of each .md file whose frontmatter
-status is `pending`. Threshold default = 3.
+Reads ``redo_count`` from the work-order's frontmatter — the counter
+:mod:`orchestrator.redo_policy` bumps on every reviewer ``redo`` that
+re-queues the order (2026-09-01). Only orders still in play count:
+``pending`` (waiting to go again) and ``in_progress`` (going again now). A
+``blocked`` order has already stopped; a landed one is done.
+
+History: until 2026-09-01 this detector counted the literal ``**The Delta:**``
+inside ``## Worker status updates`` on ``pending`` orders. Nothing in the repo
+ever wrote that string, the finalizer's ``- **Delta:**`` went to the Manifest
+section, and a redo left the order at ``in_progress`` or ``ready_for_review`` —
+three independent reasons it could never fire. It is now a reader of the one
+counter the redo path maintains, and a test proves it goes red.
 """
 from __future__ import annotations
 
@@ -15,29 +21,38 @@ from pathlib import Path
 
 from orchestrator.agents import register
 from orchestrator.agents.protocols import HaltDetector, HaltSignal, SystemState
-
+from orchestrator.redo_policy import read_frontmatter_fields
 
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
-_STATUS_RE = re.compile(r"^status:\s*(\S+)", re.MULTILINE)
-_SLICE_ID_RE = re.compile(r"^slice_id:\s*(\S+)", re.MULTILINE)
 _UPDATES_HEADER_RE = re.compile(r"^##\s+Worker status updates\s*$", re.MULTILINE)
 _NEXT_SECTION_RE = re.compile(r"^##\s+", re.MULTILINE)
-_DELTA_MARKER = "**The Delta:**"
+_LIVE_STATUSES = frozenset({"pending", "in_progress"})
 
 
 @register("halt_detector", "consecutive_redo")
 class ConsecutiveRedoHaltDetector(HaltDetector):
-    """Halts when any pending work-order has >= threshold Manifest
-    entries in its ## Worker status updates section."""
+    """Halts when any pending or in-progress work-order carries
+    ``redo_count >= threshold`` in its frontmatter."""
 
     @classmethod
     def config_schema(cls) -> dict:
         return {
             "type": "object",
             "properties": {
-                "work_orders_dir": {"type": "string"},
-                "threshold": {"type": "integer", "default": 3, "minimum": 1},
-                "enabled": {"type": "boolean", "default": True},
+                "work_orders_dir": {
+                    "type": "string",
+                    "description": "Directory of work-order .md files whose redo_count this detector reads.",
+                },
+                "threshold": {
+                    "type": "integer", "default": 3, "minimum": 1,
+                    "description": (
+                        "redo_count at or above which the run halts. The redo node's own "
+                        "max_redos (default 1) blocks an order first; this is the belt over "
+                        "that suspender for graphs that raise it."
+                    ),
+                },
+                "enabled": {"type": "boolean", "default": True,
+                            "description": "Set false to keep the node wired but silent."},
             },
             "required": ["work_orders_dir"],
             "additionalProperties": False,
@@ -51,7 +66,7 @@ class ConsecutiveRedoHaltDetector(HaltDetector):
     ) -> None:
         self.enabled = bool(enabled)
         self.threshold = int(threshold)
-        self.work_orders_dir = Path(work_orders_dir) if work_orders_dir else None
+        self.work_orders_dir = Path(work_orders_dir).expanduser() if work_orders_dir else None
 
     def tick(self, state: SystemState) -> HaltSignal | None:
         if not self.enabled or self.work_orders_dir is None:
@@ -62,26 +77,18 @@ class ConsecutiveRedoHaltDetector(HaltDetector):
         offenders: list[tuple[str, int]] = []
         for path in sorted(self.work_orders_dir.glob("*.md")):
             text = path.read_text(encoding="utf-8", errors="replace")
-            fm_match = _FRONTMATTER_RE.match(text)
-            if not fm_match:
+            if not _FRONTMATTER_RE.match(text):
                 continue
-            fm = fm_match.group(1)
-            status_m = _STATUS_RE.search(fm)
-            if not status_m or status_m.group(1).lower() != "pending":
+            fields = read_frontmatter_fields(text)
+            status = str(fields.get("status", "")).strip().strip("\"'").lower()
+            if status not in _LIVE_STATUSES:
                 continue
-            slice_m = _SLICE_ID_RE.search(fm)
-            slice_id = slice_m.group(1) if slice_m else path.stem
-
-            body = text[fm_match.end():]
-            hdr = _UPDATES_HEADER_RE.search(body)
-            if not hdr:
+            try:
+                count = int(str(fields.get("redo_count", "0")).strip().strip("\"'") or 0)
+            except ValueError:
                 continue
-            section_start = hdr.end()
-            next_hdr = _NEXT_SECTION_RE.search(body, pos=section_start)
-            section = body[section_start: next_hdr.start() if next_hdr else len(body)]
-            count = section.count(_DELTA_MARKER)
             if count >= self.threshold:
-                offenders.append((slice_id, count))
+                offenders.append((str(fields.get("slice_id") or path.stem).strip(), count))
 
         if not offenders:
             return None
@@ -91,9 +98,9 @@ class ConsecutiveRedoHaltDetector(HaltDetector):
             detector_kind="consecutive_redo",
             severity="blocker",
             reason=(
-                f"work-order(s) at or above redo threshold "
+                f"redo-loop: work-order(s) at or above redo threshold "
                 f"{self.threshold}: {reasons}. "
-                "Stop dispatching and review the rationale appended to each."
+                "Stop dispatching and read the ## Reviewer feedback on each."
             ),
             arbitration_file=None,
         )

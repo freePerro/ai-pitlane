@@ -70,7 +70,9 @@ def test_shipped_defaults_cover_the_reference_machine_and_nothing_else():
     qwen = connection_store.shipped_profile("qwen3.8-27b")
     assert qwen == {"context_window": 65536, "thinking": "off",
                     "no_sampling_params": False, "source": "shipped"}
-    assert connection_store.shipped_profile("diffusiongemma-26b")["no_sampling_params"] is True
+    # measured 2026-08-31 (llm-stack run 20260831-215123-sampling-check): vLLM 0.28.0 accepts
+    # temperature/top_p/presence_penalty/seed/min_p for DiffusionGemma — the earlier "rejected" note did not reproduce
+    assert connection_store.shipped_profile("diffusiongemma-26b")["no_sampling_params"] is False
     assert connection_store.shipped_profile("gpt-5-mini") is None
 
 
@@ -87,7 +89,7 @@ def test_a_field_left_out_keeps_its_value_starting_from_the_shipped_row():
     connection_store.set_model_profile(LOCAL, "dgemma", thinking="low")
     prof = connection_store.model_profiles(LOCAL)["dgemma"]
     assert prof["context_window"] == 32768          # from the shipped row
-    assert prof["no_sampling_params"] is True        # from the shipped row
+    assert prof["no_sampling_params"] is False       # from the shipped row (measured accepted, 2026-08-31)
     assert prof["thinking"] == "low"
     # ``source`` is the window's provenance, and nobody typed a window.
     assert prof["source"] == "shipped"

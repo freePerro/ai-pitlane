@@ -36,6 +36,7 @@ from typing import Any
 from orchestrator.agents import register
 from orchestrator.agents.protocols import ExecutionContext
 from orchestrator.paths import PATHS
+from orchestrator.redo_policy import bump_attempts
 from orchestrator.work_order_log import append_status_update
 
 logger = logging.getLogger(__name__)
@@ -504,5 +505,11 @@ def _flip_status_in_file(*, wo_path: Path, new_status: str) -> None:
         new_status=new_status,
         note="picked by orchestrator work_order_picker",
     )
+    if new_status == "in_progress":
+        # Every pick is an attempt — a reviewer redo and a crash re-dispatch
+        # alike. The redo node bumps ``redo_count`` separately, so a slice
+        # picked ten times with no verdict (cq-s5a, 2026-04-29) reads as a
+        # crash loop, not as rework. Counter on the unit, Airflow-style.
+        new_text = bump_attempts(new_text)
 
     wo_path.write_text(new_text, encoding="utf-8")

@@ -1,0 +1,206 @@
+{
+  "schema_version": 1,
+  "project": {
+    "name": "llm-stack-bakeoff",
+    "display_name": "LLM stack bake-off \u2014 Qwen3.8 / Ornith / DiffusionGemma on the 3090",
+    "description": "Playground for the local vLLM stack. Probes llama-swap on :11440, then benchmarks each model in turn (one GPU, so the chain is sequential): TTFT, decode tok/s, a coding prompt, tool calling, and the Anthropic /v1/messages endpoint. Writes ai-queue/llm-stack/bakeoff.md. No paid nodes.",
+    "metadata": {
+      "primary_artifact": "ai-queue/llm-stack/bakeoff.md",
+      "endpoint": "http://127.0.0.1:11440",
+      "models": [
+        "qwen3.8-27b",
+        "ornith-1.5-35b",
+        "diffusiongemma-26b"
+      ]
+    },
+    "beacon_config": {},
+    "handoff_config": {
+      "output_mode": "both",
+      "required_handoff_mode": "hardfail"
+    }
+  },
+  "budget": {
+    "daily_usd_cap": 0.0,
+    "mode": "hard",
+    "enforcers": [
+      {
+        "kind": "claude_counter",
+        "config": {
+          "max_dispatches_per_day": 0
+        }
+      }
+    ],
+    "extensions": {}
+  },
+  "nodes": [
+    {
+      "id": "probe",
+      "role": "primitive",
+      "kind": "python_script",
+      "config": {
+        "code": "# List what llama-swap is offering, without loading anything.\nimport json, urllib.request\nwith urllib.request.urlopen(\"http://127.0.0.1:11440/v1/models\", timeout=15) as r:\n    data = json.load(r)\nids = sorted(m[\"id\"] for m in data.get(\"data\", []))\nresult = {\"ok\": bool(ids), \"models\": ids, \"base\": \"http://127.0.0.1:11440\"}",
+        "timeout_s": 30
+      },
+      "ui": {
+        "position": {
+          "x": 80,
+          "y": 220
+        },
+        "color": null,
+        "icon": null,
+        "group": "bakeoff"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "bench_qwen",
+      "role": "primitive",
+      "kind": "python_script",
+      "config": {
+        "code": "# Run the llm-stack bench harness against one model. llama-swap loads it on\n# first request (vLLM cold start: 2-5 min), so the timeout is generous.\nimport os\nimport subprocess, time\nt0 = time.time()\np = subprocess.run([\"python3\", os.path.expanduser(\"~/llm-stack/bin/bench.py\"), \"qwen3.8-27b\", \"--base\", \"http://127.0.0.1:11440\", \"--effort\", \"low\", \"--max-tokens\", \"8192\", \"--tools\", \"--anthropic\", \"--long\", \"--save\", os.path.expanduser(\"~/llm-stack/logs/replies\"), \"--tag=-pitlane\"],\n                   capture_output=True, text=True, timeout=config.get(\"timeout_s\", 1500) - 30)\nresult = {\"ok\": p.returncode == 0, \"model\": \"qwen3.8-27b\", \"elapsed_s\": round(time.time() - t0, 1),\n          \"report\": p.stdout.strip(), \"stderr\": p.stderr.strip()[-2000:]}\n\n# The numbers, not just the text (2026-09-01): bench.py prints one line per\n# probe (\"code    : ttft=1.20s total=9.8s tokens=1005 decode=184.5 tok/s\n# prompt=812\"). Parse them so state.json carries metrics a reader can compare\n# across runs; the prose report stays beside them.\nimport re\nmetrics = {}\nfor line in result[\"report\"].splitlines():\n    m = re.match(r\"^(\\w+)\\s*:\\s*(.*)$\", line.strip())\n    if not m:\n        continue\n    label, rest = m.group(1), m.group(2)\n    if label in (\"tools\", \"anthropic\"):\n        metrics[label + \"_ok\"] = rest.startswith(\"OK\")\n        continue\n    for key, val in re.findall(r\"(\\w+)=([\\d.]+)\", rest):\n        try:\n            metrics[f\"{label}_{key}\"] = float(val) if \".\" in val else int(val)\n        except ValueError:\n            pass\n    pm = re.search(r\"prefill\\u2248(\\d+)\", rest)\n    if pm:\n        metrics[f\"{label}_prefill_tok_s\"] = int(pm.group(1))\nresult[\"metrics\"] = metrics\n",
+        "timeout_s": 1500
+      },
+      "ui": {
+        "position": {
+          "x": 320,
+          "y": 220
+        },
+        "color": null,
+        "icon": null,
+        "group": "bakeoff"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "bench_ornith",
+      "role": "primitive",
+      "kind": "python_script",
+      "config": {
+        "code": "# Run the llm-stack bench harness against one model. llama-swap loads it on\n# first request (vLLM cold start: 2-5 min), so the timeout is generous.\nimport os\nimport subprocess, time\nt0 = time.time()\np = subprocess.run([\"python3\", os.path.expanduser(\"~/llm-stack/bin/bench.py\"), \"ornith-1.5-35b\", \"--base\", \"http://127.0.0.1:11440\", \"--no-think\", \"--max-tokens\", \"4096\", \"--tools\", \"--anthropic\", \"--long\", \"--save\", os.path.expanduser(\"~/llm-stack/logs/replies\"), \"--tag=-pitlane\"],\n                   capture_output=True, text=True, timeout=config.get(\"timeout_s\", 1500) - 30)\nresult = {\"ok\": p.returncode == 0, \"model\": \"ornith-1.5-35b\", \"elapsed_s\": round(time.time() - t0, 1),\n          \"report\": p.stdout.strip(), \"stderr\": p.stderr.strip()[-2000:]}\n\n# The numbers, not just the text (2026-09-01): bench.py prints one line per\n# probe (\"code    : ttft=1.20s total=9.8s tokens=1005 decode=184.5 tok/s\n# prompt=812\"). Parse them so state.json carries metrics a reader can compare\n# across runs; the prose report stays beside them.\nimport re\nmetrics = {}\nfor line in result[\"report\"].splitlines():\n    m = re.match(r\"^(\\w+)\\s*:\\s*(.*)$\", line.strip())\n    if not m:\n        continue\n    label, rest = m.group(1), m.group(2)\n    if label in (\"tools\", \"anthropic\"):\n        metrics[label + \"_ok\"] = rest.startswith(\"OK\")\n        continue\n    for key, val in re.findall(r\"(\\w+)=([\\d.]+)\", rest):\n        try:\n            metrics[f\"{label}_{key}\"] = float(val) if \".\" in val else int(val)\n        except ValueError:\n            pass\n    pm = re.search(r\"prefill\\u2248(\\d+)\", rest)\n    if pm:\n        metrics[f\"{label}_prefill_tok_s\"] = int(pm.group(1))\nresult[\"metrics\"] = metrics\n",
+        "timeout_s": 1500
+      },
+      "ui": {
+        "position": {
+          "x": 560,
+          "y": 220
+        },
+        "color": null,
+        "icon": null,
+        "group": "bakeoff"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "bench_dgemma",
+      "role": "primitive",
+      "kind": "python_script",
+      "config": {
+        "code": "# Run the llm-stack bench harness against one model. llama-swap loads it on\n# first request (vLLM cold start: 2-5 min), so the timeout is generous.\nimport os\nimport subprocess, time\nt0 = time.time()\np = subprocess.run([\"python3\", os.path.expanduser(\"~/llm-stack/bin/bench.py\"), \"diffusiongemma-26b\", \"--base\", \"http://127.0.0.1:11440\", \"--no-think\", \"--max-tokens\", \"2048\", \"--tools\", \"--anthropic\", \"--save\", os.path.expanduser(\"~/llm-stack/logs/replies\"), \"--tag=-pitlane\"],\n                   capture_output=True, text=True, timeout=config.get(\"timeout_s\", 1500) - 30)\nresult = {\"ok\": p.returncode == 0, \"model\": \"diffusiongemma-26b\", \"elapsed_s\": round(time.time() - t0, 1),\n          \"report\": p.stdout.strip(), \"stderr\": p.stderr.strip()[-2000:]}\n\n# The numbers, not just the text (2026-09-01): bench.py prints one line per\n# probe (\"code    : ttft=1.20s total=9.8s tokens=1005 decode=184.5 tok/s\n# prompt=812\"). Parse them so state.json carries metrics a reader can compare\n# across runs; the prose report stays beside them.\nimport re\nmetrics = {}\nfor line in result[\"report\"].splitlines():\n    m = re.match(r\"^(\\w+)\\s*:\\s*(.*)$\", line.strip())\n    if not m:\n        continue\n    label, rest = m.group(1), m.group(2)\n    if label in (\"tools\", \"anthropic\"):\n        metrics[label + \"_ok\"] = rest.startswith(\"OK\")\n        continue\n    for key, val in re.findall(r\"(\\w+)=([\\d.]+)\", rest):\n        try:\n            metrics[f\"{label}_{key}\"] = float(val) if \".\" in val else int(val)\n        except ValueError:\n            pass\n    pm = re.search(r\"prefill\\u2248(\\d+)\", rest)\n    if pm:\n        metrics[f\"{label}_prefill_tok_s\"] = int(pm.group(1))\nresult[\"metrics\"] = metrics\n",
+        "timeout_s": 1500
+      },
+      "ui": {
+        "position": {
+          "x": 800,
+          "y": 220
+        },
+        "color": null,
+        "icon": null,
+        "group": "bakeoff"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "summary",
+      "role": "primitive",
+      "kind": "python_script",
+      "config": {
+        "code": "# Fold every upstream bench report into one markdown artifact.\nimport json, os, time\norder = [\"bench_qwen\", \"bench_ornith\", \"bench_dgemma\"]\nlines = [\"# llm-stack bake-off \u2014 RTX 3090, one model resident at a time via llama-swap\",\n         \"\", f\"_run at {time.strftime('%Y-%m-%d %H:%M')}_\", \"\",\n         f\"Endpoint: `{inputs.get('probe', {}).get('base', '?')}` \u00b7 offered models: `{', '.join(inputs.get('probe', {}).get('models', []))}`\", \"\"]\nfor nid in order:\n    out = inputs.get(nid) or {}\n    r = out.get(\"result\") or out\n    lines += [f\"## {r.get('model', nid)}\", \"\",\n              f\"status: {'OK' if r.get('ok') else 'FAILED'} \u00b7 wall {r.get('elapsed_s', '?')} s\", \"\",\n              \"```\", (r.get(\"report\") or \"(no report)\"), \"```\", \"\"]\n    if not r.get(\"ok\") and r.get(\"stderr\"):\n        lines += [\"stderr tail:\", \"```\", r[\"stderr\"][-1500:], \"```\", \"\"]\npath = os.path.join(os.getcwd(), \"ai-queue\", \"llm-stack\", \"bakeoff.md\")\nos.makedirs(os.path.dirname(path), exist_ok=True)\nopen(path, \"w\").write(\"\\n\".join(lines))\nresult = {\"ok\": all((inputs.get(n) or {}).get(\"ok\") for n in order), \"artifact\": path,\n          \"models_ok\": [n for n in order if (inputs.get(n) or {}).get(\"ok\")]}",
+        "timeout_s": 30
+      },
+      "ui": {
+        "position": {
+          "x": 1040,
+          "y": 220
+        },
+        "color": null,
+        "icon": null,
+        "group": "bakeoff"
+      },
+      "metadata": {}
+    }
+  ],
+  "edges": [
+    {
+      "from": "probe",
+      "to": "bench_qwen",
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {}
+    },
+    {
+      "from": "bench_qwen",
+      "to": "bench_ornith",
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {}
+    },
+    {
+      "from": "bench_ornith",
+      "to": "bench_dgemma",
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {}
+    },
+    {
+      "from": "bench_dgemma",
+      "to": "summary",
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {}
+    },
+    {
+      "from": "probe",
+      "to": "summary",
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {}
+    },
+    {
+      "from": "bench_qwen",
+      "to": "summary",
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {}
+    },
+    {
+      "from": "bench_ornith",
+      "to": "summary",
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {}
+    }
+  ],
+  "triggers": [
+    {
+      "event": "manual",
+      "path": "dashboard-launch",
+      "schedule": null,
+      "metadata": {}
+    }
+  ],
+  "extensions": {}
+}

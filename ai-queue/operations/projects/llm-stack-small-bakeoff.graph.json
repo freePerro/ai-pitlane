@@ -1,0 +1,277 @@
+{
+  "schema_version": 1,
+  "project": {
+    "name": "llm-stack-small-bakeoff",
+    "display_name": "LLM stack small-model bake-off \u2014 4\u201312 B on the 3090",
+    "description": "Second playground graph: benches Ornith-1.5-9B, Qwen3.8-9B-Distill, Qwen3.5-4B (bf16 and AWQ) and Gemma-4-12B through llama-swap on :11440, sequentially on the 3090. All python_script nodes, $0.",
+    "metadata": {
+      "primary_artifact": "ai-queue/llm-stack/small-bakeoff.md",
+      "endpoints": [
+        "http://127.0.0.1:11440"
+      ]
+    },
+    "beacon_config": {},
+    "handoff_config": {
+      "output_mode": "both",
+      "required_handoff_mode": "hardfail"
+    }
+  },
+  "budget": {
+    "daily_usd_cap": 0.0,
+    "mode": "hard",
+    "enforcers": [
+      {
+        "kind": "claude_counter",
+        "config": {
+          "max_dispatches_per_day": 0
+        }
+      }
+    ],
+    "extensions": {}
+  },
+  "nodes": [
+    {
+      "id": "probe",
+      "role": "primitive",
+      "kind": "python_script",
+      "config": {
+        "code": "import json, urllib.request\nout = {}\nfor base in (\"http://127.0.0.1:11440\",):\n    try:\n        with urllib.request.urlopen(base + \"/v1/models\", timeout=10) as r: out[base] = sorted(m[\"id\"] for m in json.load(r)[\"data\"])\n    except Exception as e: out[base] = f\"unreachable: {e}\"\nresult = {\"ok\": any(isinstance(v, list) for v in out.values()), \"endpoints\": out}",
+        "timeout_s": 30
+      },
+      "ui": {
+        "position": {
+          "x": 80,
+          "y": 220
+        },
+        "color": null,
+        "icon": null,
+        "group": "small-bakeoff"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "bench_ornith9b",
+      "role": "primitive",
+      "kind": "python_script",
+      "config": {
+        "code": "import os\nimport subprocess, time\nt0 = time.time()\np = subprocess.run([\"python3\", os.path.expanduser(\"~/llm-stack/bin/bench.py\"), \"ornith-1.5-9b\", \"--base\", \"http://127.0.0.1:11440\", \"--no-think\", \"--max-tokens\", \"4096\", \"--tools\", \"--anthropic\", \"--long\", \"--save\", os.path.expanduser(\"~/llm-stack/logs/replies\"), \"--tag=-pitlane\"],\n                   capture_output=True, text=True, timeout=config.get(\"timeout_s\", 900) - 30)\nresult = {\"ok\": p.returncode == 0, \"model\": \"ornith-1.5-9b\", \"elapsed_s\": round(time.time() - t0, 1),\n          \"report\": p.stdout.strip(), \"stderr\": p.stderr.strip()[-2000:]}\n\n# The numbers, not just the text (2026-09-01): bench.py prints one line per\n# probe (\"code    : ttft=1.20s total=9.8s tokens=1005 decode=184.5 tok/s\n# prompt=812\"). Parse them so state.json carries metrics a reader can compare\n# across runs; the prose report stays beside them.\nimport re\nmetrics = {}\nfor line in result[\"report\"].splitlines():\n    m = re.match(r\"^(\\w+)\\s*:\\s*(.*)$\", line.strip())\n    if not m:\n        continue\n    label, rest = m.group(1), m.group(2)\n    if label in (\"tools\", \"anthropic\"):\n        metrics[label + \"_ok\"] = rest.startswith(\"OK\")\n        continue\n    for key, val in re.findall(r\"(\\w+)=([\\d.]+)\", rest):\n        try:\n            metrics[f\"{label}_{key}\"] = float(val) if \".\" in val else int(val)\n        except ValueError:\n            pass\n    pm = re.search(r\"prefill\\u2248(\\d+)\", rest)\n    if pm:\n        metrics[f\"{label}_prefill_tok_s\"] = int(pm.group(1))\nresult[\"metrics\"] = metrics\n",
+        "timeout_s": 900
+      },
+      "ui": {
+        "position": {
+          "x": 320,
+          "y": 220
+        },
+        "color": null,
+        "icon": null,
+        "group": "small-bakeoff"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "bench_qwen9b",
+      "role": "primitive",
+      "kind": "python_script",
+      "config": {
+        "code": "import os\nimport subprocess, time\nt0 = time.time()\np = subprocess.run([\"python3\", os.path.expanduser(\"~/llm-stack/bin/bench.py\"), \"qwen3.8-9b-distill\", \"--base\", \"http://127.0.0.1:11440\", \"--no-think\", \"--max-tokens\", \"4096\", \"--tools\", \"--anthropic\", \"--long\", \"--save\", os.path.expanduser(\"~/llm-stack/logs/replies\"), \"--tag=-pitlane\"],\n                   capture_output=True, text=True, timeout=config.get(\"timeout_s\", 900) - 30)\nresult = {\"ok\": p.returncode == 0, \"model\": \"qwen3.8-9b-distill\", \"elapsed_s\": round(time.time() - t0, 1),\n          \"report\": p.stdout.strip(), \"stderr\": p.stderr.strip()[-2000:]}\n\n# The numbers, not just the text (2026-09-01): bench.py prints one line per\n# probe (\"code    : ttft=1.20s total=9.8s tokens=1005 decode=184.5 tok/s\n# prompt=812\"). Parse them so state.json carries metrics a reader can compare\n# across runs; the prose report stays beside them.\nimport re\nmetrics = {}\nfor line in result[\"report\"].splitlines():\n    m = re.match(r\"^(\\w+)\\s*:\\s*(.*)$\", line.strip())\n    if not m:\n        continue\n    label, rest = m.group(1), m.group(2)\n    if label in (\"tools\", \"anthropic\"):\n        metrics[label + \"_ok\"] = rest.startswith(\"OK\")\n        continue\n    for key, val in re.findall(r\"(\\w+)=([\\d.]+)\", rest):\n        try:\n            metrics[f\"{label}_{key}\"] = float(val) if \".\" in val else int(val)\n        except ValueError:\n            pass\n    pm = re.search(r\"prefill\\u2248(\\d+)\", rest)\n    if pm:\n        metrics[f\"{label}_prefill_tok_s\"] = int(pm.group(1))\nresult[\"metrics\"] = metrics\n",
+        "timeout_s": 900
+      },
+      "ui": {
+        "position": {
+          "x": 560,
+          "y": 220
+        },
+        "color": null,
+        "icon": null,
+        "group": "small-bakeoff"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "bench_qwen4b",
+      "role": "primitive",
+      "kind": "python_script",
+      "config": {
+        "code": "import os\nimport subprocess, time\nt0 = time.time()\np = subprocess.run([\"python3\", os.path.expanduser(\"~/llm-stack/bin/bench.py\"), \"qwen3.5-4b\", \"--base\", \"http://127.0.0.1:11440\", \"--no-think\", \"--max-tokens\", \"4096\", \"--tools\", \"--anthropic\", \"--long\", \"--save\", os.path.expanduser(\"~/llm-stack/logs/replies\"), \"--tag=-pitlane\"],\n                   capture_output=True, text=True, timeout=config.get(\"timeout_s\", 900) - 30)\nresult = {\"ok\": p.returncode == 0, \"model\": \"qwen3.5-4b\", \"elapsed_s\": round(time.time() - t0, 1),\n          \"report\": p.stdout.strip(), \"stderr\": p.stderr.strip()[-2000:]}\n\n# The numbers, not just the text (2026-09-01): bench.py prints one line per\n# probe (\"code    : ttft=1.20s total=9.8s tokens=1005 decode=184.5 tok/s\n# prompt=812\"). Parse them so state.json carries metrics a reader can compare\n# across runs; the prose report stays beside them.\nimport re\nmetrics = {}\nfor line in result[\"report\"].splitlines():\n    m = re.match(r\"^(\\w+)\\s*:\\s*(.*)$\", line.strip())\n    if not m:\n        continue\n    label, rest = m.group(1), m.group(2)\n    if label in (\"tools\", \"anthropic\"):\n        metrics[label + \"_ok\"] = rest.startswith(\"OK\")\n        continue\n    for key, val in re.findall(r\"(\\w+)=([\\d.]+)\", rest):\n        try:\n            metrics[f\"{label}_{key}\"] = float(val) if \".\" in val else int(val)\n        except ValueError:\n            pass\n    pm = re.search(r\"prefill\\u2248(\\d+)\", rest)\n    if pm:\n        metrics[f\"{label}_prefill_tok_s\"] = int(pm.group(1))\nresult[\"metrics\"] = metrics\n",
+        "timeout_s": 900
+      },
+      "ui": {
+        "position": {
+          "x": 800,
+          "y": 220
+        },
+        "color": null,
+        "icon": null,
+        "group": "small-bakeoff"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "bench_gemma12b",
+      "role": "primitive",
+      "kind": "python_script",
+      "config": {
+        "code": "import os\nimport subprocess, time\nt0 = time.time()\np = subprocess.run([\"python3\", os.path.expanduser(\"~/llm-stack/bin/bench.py\"), \"gemma-4-12b\", \"--base\", \"http://127.0.0.1:11440\", \"--no-think\", \"--max-tokens\", \"4096\", \"--tools\", \"--anthropic\", \"--long\", \"--save\", os.path.expanduser(\"~/llm-stack/logs/replies\"), \"--tag=-pitlane\"],\n                   capture_output=True, text=True, timeout=config.get(\"timeout_s\", 900) - 30)\nresult = {\"ok\": p.returncode == 0, \"model\": \"gemma-4-12b\", \"elapsed_s\": round(time.time() - t0, 1),\n          \"report\": p.stdout.strip(), \"stderr\": p.stderr.strip()[-2000:]}\n\n# The numbers, not just the text (2026-09-01): bench.py prints one line per\n# probe (\"code    : ttft=1.20s total=9.8s tokens=1005 decode=184.5 tok/s\n# prompt=812\"). Parse them so state.json carries metrics a reader can compare\n# across runs; the prose report stays beside them.\nimport re\nmetrics = {}\nfor line in result[\"report\"].splitlines():\n    m = re.match(r\"^(\\w+)\\s*:\\s*(.*)$\", line.strip())\n    if not m:\n        continue\n    label, rest = m.group(1), m.group(2)\n    if label in (\"tools\", \"anthropic\"):\n        metrics[label + \"_ok\"] = rest.startswith(\"OK\")\n        continue\n    for key, val in re.findall(r\"(\\w+)=([\\d.]+)\", rest):\n        try:\n            metrics[f\"{label}_{key}\"] = float(val) if \".\" in val else int(val)\n        except ValueError:\n            pass\n    pm = re.search(r\"prefill\\u2248(\\d+)\", rest)\n    if pm:\n        metrics[f\"{label}_prefill_tok_s\"] = int(pm.group(1))\nresult[\"metrics\"] = metrics\n",
+        "timeout_s": 900
+      },
+      "ui": {
+        "position": {
+          "x": 1040,
+          "y": 220
+        },
+        "color": null,
+        "icon": null,
+        "group": "small-bakeoff"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "bench_qwen4b_awq",
+      "role": "primitive",
+      "kind": "python_script",
+      "config": {
+        "code": "import os\nimport subprocess, time\nt0 = time.time()\np = subprocess.run([\"python3\", os.path.expanduser(\"~/llm-stack/bin/bench.py\"), \"qwen3.5-4b-awq\", \"--base\", \"http://127.0.0.1:11440\", \"--no-think\", \"--max-tokens\", \"4096\", \"--tools\", \"--anthropic\", \"--long\", \"--save\", os.path.expanduser(\"~/llm-stack/logs/replies\"), \"--tag=-pitlane\"],\n                   capture_output=True, text=True, timeout=config.get(\"timeout_s\", 900) - 30)\nresult = {\"ok\": p.returncode == 0, \"model\": \"qwen3.5-4b-awq\", \"elapsed_s\": round(time.time() - t0, 1),\n          \"report\": p.stdout.strip(), \"stderr\": p.stderr.strip()[-2000:]}\n\n# The numbers, not just the text (2026-09-01): bench.py prints one line per\n# probe (\"code    : ttft=1.20s total=9.8s tokens=1005 decode=184.5 tok/s\n# prompt=812\"). Parse them so state.json carries metrics a reader can compare\n# across runs; the prose report stays beside them.\nimport re\nmetrics = {}\nfor line in result[\"report\"].splitlines():\n    m = re.match(r\"^(\\w+)\\s*:\\s*(.*)$\", line.strip())\n    if not m:\n        continue\n    label, rest = m.group(1), m.group(2)\n    if label in (\"tools\", \"anthropic\"):\n        metrics[label + \"_ok\"] = rest.startswith(\"OK\")\n        continue\n    for key, val in re.findall(r\"(\\w+)=([\\d.]+)\", rest):\n        try:\n            metrics[f\"{label}_{key}\"] = float(val) if \".\" in val else int(val)\n        except ValueError:\n            pass\n    pm = re.search(r\"prefill\\u2248(\\d+)\", rest)\n    if pm:\n        metrics[f\"{label}_prefill_tok_s\"] = int(pm.group(1))\nresult[\"metrics\"] = metrics\n",
+        "timeout_s": 900
+      },
+      "ui": {
+        "position": {
+          "x": 1280,
+          "y": 220
+        },
+        "color": null,
+        "icon": null,
+        "group": "small-bakeoff"
+      },
+      "metadata": {}
+    },
+    {
+      "id": "summary",
+      "role": "primitive",
+      "kind": "python_script",
+      "config": {
+        "code": "import os, time\norder = [\"bench_ornith9b\", \"bench_qwen9b\", \"bench_qwen4b\", \"bench_gemma12b\", \"bench_qwen4b_awq\"]\nlines = [\"# llm-stack small-model bake-off\", \"\", f\"_run at {time.strftime('%Y-%m-%d %H:%M')}_\", \"\", f\"endpoints: {inputs.get('probe', {}).get('endpoints')}\", \"\"]\nfor nid in order:\n    r = (inputs.get(nid) or {}).get(\"result\") or (inputs.get(nid) or {})\n    lines += [f\"## {r.get('model', nid)}\", \"\", f\"status: {'OK' if r.get('ok') else 'FAILED'} \u00b7 wall {r.get('elapsed_s', '?')} s\", \"\", \"```\", r.get(\"report\") or \"(no report)\", \"```\", \"\"]\n    if not r.get(\"ok\") and r.get(\"stderr\"): lines += [\"stderr tail:\", \"```\", r[\"stderr\"][-1500:], \"```\", \"\"]\npath = os.path.join(os.getcwd(), \"ai-queue\", \"llm-stack\", \"small-bakeoff.md\"); os.makedirs(os.path.dirname(path), exist_ok=True)\nopen(path, \"w\").write(\"\\n\".join(lines))\nresult = {\"ok\": all((inputs.get(n) or {}).get(\"ok\") for n in order), \"artifact\": path}",
+        "timeout_s": 30
+      },
+      "ui": {
+        "position": {
+          "x": 1520,
+          "y": 220
+        },
+        "color": null,
+        "icon": null,
+        "group": "small-bakeoff"
+      },
+      "metadata": {}
+    }
+  ],
+  "edges": [
+    {
+      "from": "probe",
+      "to": "bench_ornith9b",
+      "when_target": null,
+      "required": true,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {}
+    },
+    {
+      "from": "bench_ornith9b",
+      "to": "bench_qwen9b",
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {}
+    },
+    {
+      "from": "bench_qwen9b",
+      "to": "bench_qwen4b",
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {}
+    },
+    {
+      "from": "bench_qwen4b",
+      "to": "bench_gemma12b",
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {}
+    },
+    {
+      "from": "bench_gemma12b",
+      "to": "bench_qwen4b_awq",
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {}
+    },
+    {
+      "from": "bench_qwen4b_awq",
+      "to": "summary",
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {}
+    },
+    {
+      "from": "probe",
+      "to": "summary",
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {}
+    },
+    {
+      "from": "bench_ornith9b",
+      "to": "summary",
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {}
+    },
+    {
+      "from": "bench_qwen9b",
+      "to": "summary",
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {}
+    },
+    {
+      "from": "bench_qwen4b",
+      "to": "summary",
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {}
+    },
+    {
+      "from": "bench_gemma12b",
+      "to": "summary",
+      "when_target": null,
+      "required": false,
+      "merge_policy": "concat",
+      "transform": "none",
+      "metadata": {}
+    }
+  ],
+  "triggers": [
+    {
+      "event": "manual",
+      "path": "dashboard-launch",
+      "schedule": null,
+      "metadata": {}
+    }
+  ],
+  "extensions": {}
+}

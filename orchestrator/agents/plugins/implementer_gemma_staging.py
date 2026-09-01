@@ -245,7 +245,7 @@ class GemmaStagingImplementer(Implementer):
             system_prompt = beacon_state.get("system_prompt")
             sp_str = system_prompt if isinstance(system_prompt, str) else None
             prompt = _build_prompt(task_body, audit_path, slice_id, sp_str)
-            response_text = _call_vllm(
+            chat = _call_vllm_result(
                 self.vllm_url,
                 self.model,
                 prompt,
@@ -258,6 +258,7 @@ class GemmaStagingImplementer(Implementer):
                 context_margin_tokens=self.context_margin_tokens,
                 on_overflow=self.on_overflow,
             )
+            response_text = chat.content
             _write_audit(audit_path, response_text)
 
             if _is_protocol_deferred(response_text):
@@ -333,6 +334,7 @@ class GemmaStagingImplementer(Implementer):
                 success=True,
                 commit_sha=None,
                 files_touched=staged_paths,
+                usage=chat.usage,
             )
 
         except DirectionsParseError as exc:
@@ -635,7 +637,34 @@ def _call_vllm(
     Kept under its old name because ``primitive_prompt_template`` tests
     call it directly to check the system-message rule: an empty
     ``system_prompt`` is no override, the same as ``None``.
+    Returns the reply text; :func:`_call_vllm_result` returns the whole
+    :class:`~orchestrator.agents.local_llm.ChatResult`, usage included.
     """
+    return _call_vllm_result(
+        url, model, prompt, timeout_s, max_tokens, temperature,
+        system_prompt=system_prompt, thinking=thinking,
+        context_window=context_window,
+        context_margin_tokens=context_margin_tokens,
+        on_overflow=on_overflow,
+    ).content
+
+
+def _call_vllm_result(
+    url: str,
+    model: str,
+    prompt: str,
+    timeout_s: int,
+    max_tokens: int,
+    temperature: float,
+    *,
+    system_prompt: str | None = None,
+    thinking: str = "inherit",
+    context_window: int = 0,
+    context_margin_tokens: int = _llm.DEFAULT_MARGIN_TOKENS,
+    on_overflow: str = "fail",
+) -> _llm.ChatResult:
+    """The call behind :func:`_call_vllm`, returning the ``ChatResult`` so
+    the implementer can record what the call cost (``usage``)."""
     messages: list[dict[str, str]] = []
     if system_prompt:
         messages.append({"role": "system", "content": system_prompt})
@@ -652,7 +681,7 @@ def _call_vllm(
         context_margin_tokens=context_margin_tokens,
         on_overflow=on_overflow,
         output_ceiling=_OUTPUT_CEILING,
-    ).content
+    )
 
 
 def _write_audit(audit_path: Path, response_text: str) -> None:

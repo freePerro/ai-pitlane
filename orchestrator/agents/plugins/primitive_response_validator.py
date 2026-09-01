@@ -227,6 +227,7 @@ class ResponseValidatorPrimitive:
         proto = proto_mod.get(self.protocol_id) or {}
         attempts = 0
         retries_used = 0
+        retry_usages: list[dict[str, Any]] = []   # one record per corrective call
         while True:
             attempts += 1
             audit_text = audit_path.read_text(encoding="utf-8", errors="replace")
@@ -244,6 +245,7 @@ class ResponseValidatorPrimitive:
                     "protocol_id": self.protocol_id,
                     "applied": True,
                     "retries_used": retries_used,
+                    "usage": _fold_usage(retry_usages),
                 }
 
             if retries_used >= self.max_retries or not self.vllm_url:
@@ -260,6 +262,7 @@ class ResponseValidatorPrimitive:
                     "protocol_id": self.protocol_id,
                     "applied": True,
                     "retries_used": retries_used,
+                    "usage": _fold_usage(retry_usages),
                 }
 
             # Compose corrective prompt + retry.
@@ -267,7 +270,7 @@ class ResponseValidatorPrimitive:
                 audit_text, proto, errors, wo_text=wo_text,
             )
             try:
-                new_response = _call_vllm_for_retry(
+                retry = _call_vllm_for_retry_result(
                     self.vllm_url,
                     self.model,
                     user_msg=correction,
@@ -294,7 +297,10 @@ class ResponseValidatorPrimitive:
                     "protocol_id": self.protocol_id,
                     "applied": True,
                     "retries_used": retries_used,
+                    "usage": _fold_usage(retry_usages),
                 }
+            new_response = retry.content
+            retry_usages.append(retry.usage)
             # Overwrite audit tape so apply_manifest reads the corrected
             # response. Keep the original under .pre_retry for forensics.
             try:
@@ -367,7 +373,31 @@ def _call_vllm_for_retry(
 ) -> str:
     """The retry call, budgeted against the model's window by
     ``local_llm.chat`` so a corrective prompt cannot itself overflow.
-    Mirrors the implementer's message shape. Caller catches exceptions."""
+    Mirrors the implementer's message shape. Caller catches exceptions.
+    Returns the reply text; :func:`_call_vllm_for_retry_result` returns the
+    ``ChatResult`` with its ``usage``."""
+    return _call_vllm_for_retry_result(
+        url, model, user_msg=user_msg, system_prompt=system_prompt,
+        timeout_s=timeout_s, max_tokens=max_tokens, temperature=temperature,
+        thinking=thinking, context_window=context_window,
+        context_margin_tokens=context_margin_tokens, on_overflow=on_overflow,
+    ).content
+
+
+def _call_vllm_for_retry_result(
+    url: str,
+    model: str,
+    *,
+    user_msg: str,
+    system_prompt: str | None,
+    timeout_s: int,
+    max_tokens: int,
+    temperature: float,
+    thinking: str = "inherit",
+    context_window: int = 0,
+    context_margin_tokens: int = _llm.DEFAULT_MARGIN_TOKENS,
+    on_overflow: str = "fail",
+) -> _llm.ChatResult:
     messages: list[dict[str, str]] = []
     if system_prompt and system_prompt.strip():
         messages.append({"role": "system", "content": system_prompt})
@@ -384,7 +414,30 @@ def _call_vllm_for_retry(
         context_margin_tokens=context_margin_tokens,
         on_overflow=on_overflow,
         output_ceiling=_OUTPUT_CEILING,
-    ).content
+    )
+
+
+def _fold_usage(records: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """What the corrective calls cost, as one record. ``None`` when the audit
+    tape passed first time — the validator itself spends no model."""
+    if not records:
+        return None
+    if len(records) == 1:
+        return dict(records[0])
+    def _sum(key: str) -> int | float | None:
+        values = [r[key] for r in records if isinstance(r.get(key), (int, float))]
+        return sum(values) if values else None
+    last = records[-1]
+    return {
+        "model": last.get("model"),
+        "provider": last.get("provider"),
+        "input_tokens": _sum("input_tokens"),
+        "output_tokens": _sum("output_tokens"),
+        "finish_reason": last.get("finish_reason", ""),
+        "cost_usd": _sum("cost_usd"),
+        "source": "aggregate",
+        "items": len(records),
+    }
 
 
 def _check_protocol(audit_text: str, proto: dict[str, Any]) -> list[str]:

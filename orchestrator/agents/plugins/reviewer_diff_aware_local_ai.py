@@ -156,7 +156,7 @@ class DiffAwareLocalAIReviewer(Reviewer):
 
         prompt = _build_prompt(self.review_protocol, head_sha, stat, diff, task_body)
         try:
-            raw = _call_vllm(
+            chat = _call_vllm_result(
                 self.endpoint, self.model, prompt, self.timeout_s, self.max_tokens,
                 thinking=self.thinking,
                 context_window=self.context_window,
@@ -169,7 +169,8 @@ class DiffAwareLocalAIReviewer(Reviewer):
                 reason=f"reviewer: vLLM call failed: {exc}",
             )
 
-        verdict = _parse_verdict(raw)
+        verdict = _parse_verdict(chat.content)
+        verdict.usage = chat.usage      # what the review cost, onto the record
         return verdict
 
 
@@ -232,7 +233,29 @@ def _call_vllm(
     context_margin_tokens: int = _llm.DEFAULT_MARGIN_TOKENS,
     on_overflow: str = "fail",
 ) -> str:
-    """Budget against the model's window, then post — see ``local_llm``."""
+    """Budget against the model's window, then post — see ``local_llm``.
+    Returns the reply text; :func:`_call_vllm_result` keeps the usage too."""
+    return _call_vllm_result(
+        endpoint, model, prompt, timeout_s, max_tokens,
+        thinking=thinking, context_window=context_window,
+        context_margin_tokens=context_margin_tokens, on_overflow=on_overflow,
+    ).content
+
+
+def _call_vllm_result(
+    endpoint: str,
+    model: str,
+    prompt: str,
+    timeout_s: int,
+    max_tokens: int,
+    *,
+    thinking: str = "inherit",
+    context_window: int = 0,
+    context_margin_tokens: int = _llm.DEFAULT_MARGIN_TOKENS,
+    on_overflow: str = "fail",
+) -> _llm.ChatResult:
+    """The call behind :func:`_call_vllm`; the ``ChatResult`` carries
+    ``usage`` so the verdict can record what producing it cost."""
     try:
         return _llm.chat(
             endpoint=endpoint,
@@ -247,7 +270,7 @@ def _call_vllm(
             on_overflow=on_overflow,
             output_ceiling=_OUTPUT_CEILING,
             min_output_tokens=_OUTPUT_FLOOR,
-        ).content
+        )
     except Exception as exc:  # noqa: BLE001
         raise ConnectionError(str(exc)) from exc
 

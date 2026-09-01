@@ -294,14 +294,26 @@ _MAX_WINDOW = 10_000_000
 #: here because it is the plugins' default model name and, on that machine,
 #: an alias of Qwen3.8-27B at a 64K window.
 SHIPPED_PROFILES: dict[str, dict[str, Any]] = {
-    "qwen3.8-27b": {"context_window": 65536, "thinking": "off"},
-    "qwen": {"context_window": 65536, "thinking": "off"},
-    "gemma-4-26b-a4b": {"context_window": 65536, "thinking": "off"},
+    "diffusiongemma-26b": {"context_window": 32768, "thinking": "off"},
+    "dgemma": {"context_window": 32768, "thinking": "off"},
+    "diffusiongemma": {"context_window": 32768, "thinking": "off"},
+    "gemma-4-12b": {"context_window": 65536, "thinking": "off"},
+    "gemma12b": {"context_window": 65536, "thinking": "off"},
     "ornith-1.5-35b": {"context_window": 32768, "thinking": "off"},
     "tiel": {"context_window": 32768, "thinking": "off"},
     "ornith": {"context_window": 32768, "thinking": "off"},
-    "diffusiongemma-26b": {"context_window": 32768, "no_sampling_params": True},
-    "dgemma": {"context_window": 32768, "no_sampling_params": True},
+    "ornith-1.5-9b": {"context_window": 65536, "thinking": "off"},
+    "ornith9b": {"context_window": 65536, "thinking": "off"},
+    "tiel9b": {"context_window": 65536, "thinking": "off"},
+    "qwen3.5-4b-awq": {"context_window": 131072, "thinking": "off"},
+    "qwen4b-awq": {"context_window": 131072, "thinking": "off"},
+    "qwen3.5-4b": {"context_window": 131072, "thinking": "off"},
+    "qwen4b": {"context_window": 131072, "thinking": "off"},
+    "qwen3.8-27b": {"context_window": 65536, "thinking": "off"},
+    "qwen": {"context_window": 65536, "thinking": "off"},
+    "gemma-4-26b-a4b": {"context_window": 65536, "thinking": "off"},
+    "qwen3.8-9b-distill": {"context_window": 65536},
+    "qwen9b": {"context_window": 65536},
 }
 
 

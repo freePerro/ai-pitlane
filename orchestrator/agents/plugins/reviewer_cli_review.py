@@ -247,9 +247,23 @@ class CliReviewReviewer(Reviewer):
         if verdict not in ("accept", "redo", "blocked"):
             verdict = "blocked"
         reason = str(data.get("reason") or "").strip() or "(no reason given)"
-        out = Verdict(verdict=verdict, reason=f"[{model or argv[0]}, {elapsed}s] {reason}")
+        out = Verdict(
+            verdict=verdict,
+            reason=f"[{model or argv[0]}, {elapsed}s] {reason}",
+            usage={
+                "model": model or argv[0],
+                "provider": "claude-cli" if is_claude else f"{argv[0]}-cli",
+                "input_tokens": None,
+                "output_tokens": None,
+                "finish_reason": "",
+                "cost_usd": cost,
+                "source": "cli",
+            },
+        )
         # graph_runtime._actual_cost reads ``cost_usd`` so a dollar cap can see
-        # this node; codex reports no cost through exec, so it stays 0.0.
+        # this node; codex reports no cost through exec, so it stays 0.0. Kept
+        # beside the ``usage`` field for older callers; the field is what
+        # reaches state.json (an attribute set here never did — ``asdict``).
         out.cost_usd = cost  # type: ignore[attr-defined]
         return out
 

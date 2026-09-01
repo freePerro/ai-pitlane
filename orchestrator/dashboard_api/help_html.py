@@ -333,7 +333,7 @@ _REF_ROUTES = r"""
     <tr><td><code>POST /api/connections/login</code></td><td>JSON</td><td>Start a CLI vendor's own login in a terminal. Body <code>{"id": "claude"}</code>.</td></tr>
     <tr><td><code>POST /api/connections/models</code></td><td>JSON</td><td>Record a model profile for an endpoint — its context window and quirks. Body <code>{"endpoint", "model", "context_window"?, "thinking"?, "no_sampling_params"?}</code>; a field left out keeps its value. Read by the token budget before every local call.</td></tr>
     <tr><td><code>POST /api/connections/models/remove</code></td><td>JSON</td><td>Forget one recorded model profile. Body <code>{"endpoint", "model"}</code>. A shipped default, if any, shows again.</td></tr>
-    <tr><td><code>GET /api/work-orders?project=</code></td><td>JSON</td><td>The project's work queue, in the order the picker will run it.</td></tr>
+    <tr><td><code>GET /api/work-orders?project=</code></td><td>JSON</td><td>The project's work queue, in the order the picker will run it. Each entry carries the rework counters kept on the order itself — <code>attempts</code> (every pick), <code>redo_count</code> (reviewer redos only), <code>spent_usd</code>, <code>last_verdict</code>, <code>convergence_warning</code> — and the response carries a <code>summary</code> (<code>redo_rate</code>, <code>stuck_in_progress</code>, <code>convergence_warnings</code>).</td></tr>
     <tr><td><code>POST /api/work-orders/new?project=</code></td><td>JSON</td><td>Create one work-order from the template. Body <code>{"name": "..."}</code>. Born <code>status: draft</code> — nothing is queued until you edit it.</td></tr>
     <tr><td><code>GET /api/activity</code></td><td>JSON</td><td>Recent run events, newest first — what the activity tape shows.</td></tr>
     <tr><td><code>GET /api/files</code>, <code>/api/files/&lt;path&gt;</code></td><td>JSON</td><td>Plugin source files, for the in-browser plugin editor.</td></tr>
@@ -394,7 +394,7 @@ shape, not sanitised, so <code>../</code> can never resolve.</div>
   <tbody>
     <tr><td><code>GET /api/runs?limit=N</code></td><td><code>{runs: [...]}</code> most recent first by <code>started_at</code>. Default limit 20.</td></tr>
     <tr><td><code>GET /api/runs/&lt;run_id&gt;</code></td><td>Full state.json. 400 if id format invalid, 404 if missing.</td></tr>
-    <tr><td><code>GET /api/runs/&lt;run_id&gt;/nodes</code></td><td><code>{run_id, status, nodes: {&lt;node_id&gt;: {status, role, kind, duration_s, error, summary}}}</code>. Status inferred from NodeOutput shape.</td></tr>
+    <tr><td><code>GET /api/runs/&lt;run_id&gt;/nodes</code></td><td><code>{run_id, status, nodes: {&lt;node_id&gt;: {status, role, kind, duration_s, error, summary, session, usage}}}</code>. Status inferred from NodeOutput shape. <code>usage</code> is the node's metered record — model, input/output tokens, cost_usd, source — <code>null</code> on runs written before state.json schema 2 (2026-09-01) and on nodes that metered nothing.</td></tr>
   </tbody>
 </table>
 
@@ -720,7 +720,8 @@ journalctl --user -u 'pitlane-run-*' -n 50</pre>
 <h2>4. The run died and still says <code>running</code></h2>
 <p>There is no crash recovery: a run whose process is gone stays <code>status: running</code> on disk and its work-order stays <code>in_progress</code>. <code>/api/graph/watchdog-status</code> lists it under <code>stranded_runs</code> rather than counting it as active. Mark it failed with</p>
 <pre>python3 -m orchestrator.drain --reap</pre>
-<p>which requeues nothing — putting the work-order back to <code>pending</code> is a human's call, because re-running it re-spends whatever the first attempt cost.</p>
+<p>which requeues nothing — putting a <em>crashed</em> work-order back to <code>pending</code> is a human's call, because re-running it re-spends whatever the first attempt cost and nothing new is known.</p>
+<p>A reviewer's <code>redo</code> is the other case: it carries new information. Since 2026-09-01 the <code>primitive.work_order_redo</code> node re-queues the order <strong>once</strong> (<code>max_redos</code>, default 1) with the reason and <code>redo_scope</code> at the top of the body under <code>## Reviewer feedback</code>, bumps <code>redo_count</code> in the frontmatter, and at a bound — a second redo, the same reason twice, or <code>max_redo_spend_usd</code> — sets <code>status: blocked</code> and names the bound in the audit line. <code>blocked</code> verdicts never re-queue. A re-queued order still waits for <code>drain</code> or Launch.</p>
 """
 
 _RUN_SAVE_VALIDATION = r"""

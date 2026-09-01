@@ -70,6 +70,9 @@ class FindingsReport:
     finished_at: datetime | None = None
     pass_counts: dict[str, int] = field(default_factory=dict)
     scanner_error: str | None = None
+    # What the call cost, when the scanner spent a model on it — see
+    # ``Verdict.usage`` for the shape. ``None`` means nothing was metered.
+    usage: dict | None = None
 
     def counts_by_severity(self) -> dict[Severity, int]:
         """Return a mapping from severity → count. Initialized from
@@ -211,6 +214,14 @@ class Verdict:
     next_task_subject: str = ""
     q_block_body: str = ""
     scanner_findings: list[FindingsReport] = field(default_factory=list)
+    # The metered cost of producing this verdict, recorded by the plugin
+    # that paid it and copied onto ``NodeOutput.usage`` by the runtime.
+    # One shape for every role (2026-09-01): ``model``, ``provider``,
+    # ``input_tokens``, ``output_tokens``, ``finish_reason``, ``cost_usd``,
+    # ``source`` (server | cli | estimate | aggregate). A dataclass field,
+    # not an attribute set after construction — ``asdict`` drops those, which
+    # is how ``cli_review``'s cost went missing from every state.json.
+    usage: dict | None = None
 
 
 @dataclass
@@ -225,6 +236,9 @@ class ImplementerResult:
     #: what it has cost. Optional so every implementer written before this
     #: is unaffected; populated by nodes that can measure it.
     session: dict | None = None
+    # Same shape as ``Verdict.usage``; the runtime derives it from ``session``
+    # when an implementer reports only that.
+    usage: dict | None = None
 
 
 @dataclass

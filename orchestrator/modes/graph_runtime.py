@@ -8,6 +8,7 @@ PO-4d: systemd Path= triggers (separate installer).
 PO-4e: CLI entrypoint (separate module)."""
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -30,14 +31,18 @@ from orchestrator.agents.protocols import BudgetExceededError, ExecutionContext
 from orchestrator.agents.protocols import ForEachBatch, ForEachItem, ForEachItemResult, ForEachResultBatch
 from orchestrator.graph_schema import VALID_EDGE_MERGE_POLICIES
 from orchestrator.agents import declared_output_keys
-from orchestrator.graph_schema import Edge, Node, ProjectGraph, TriggerSpec
+from orchestrator.graph_schema import Edge, Node, ProjectGraph, TriggerSpec, graph_to_dict
 from orchestrator.graph_schema import effective_config, substitute_tokens
 from orchestrator.hooks import HookEvent, fire
 from orchestrator.paths import PATHS
 
 logger = logging.getLogger(__name__)
 
-GRAPH_RUN_STATE_SCHEMA_VERSION = 1
+# 2 (2026-09-01): every node record carries ``usage`` (tokens, model, cost —
+# null when the node metered nothing) and the run header carries
+# ``graph_sha256`` and ``defaults``, so two runs can be told apart by the
+# graph that produced them. Additive: a schema-1 reader sees extra keys.
+GRAPH_RUN_STATE_SCHEMA_VERSION = 2
 
 _REPO_ROOT = PATHS.workspace_root
 _MODE_RUNS_DIR = PATHS.mode_runs_dir
@@ -201,10 +206,131 @@ def _actual_cost(output: Any) -> float:
             recorded = 0.0
         if recorded > 0:
             return recorded
+    usage = _extract_usage(output)
+    if usage:
+        try:
+            recorded = float(usage.get("cost_usd") or 0.0)
+        except (TypeError, ValueError):
+            recorded = 0.0
+        if recorded > 0:
+            return recorded
     try:
         return float(getattr(output, "cost_usd", 0.0))
     except (TypeError, ValueError):
         return 0.0
+
+
+_USAGE_KEYS: tuple[str, ...] = (
+    "model", "provider", "input_tokens", "output_tokens", "finish_reason",
+    "cost_usd", "source",
+)
+
+
+def _normalize_usage(raw: dict) -> dict:
+    """Every usage record has the seven core keys; extras ride along."""
+    out: dict[str, Any] = {key: None for key in _USAGE_KEYS}
+    out.update({str(k): v for k, v in raw.items()})
+    for key in ("input_tokens", "output_tokens"):
+        try:
+            out[key] = int(out[key]) if out[key] is not None else None
+        except (TypeError, ValueError):
+            out[key] = None
+    try:
+        out["cost_usd"] = float(out["cost_usd"]) if out["cost_usd"] is not None else None
+    except (TypeError, ValueError):
+        out["cost_usd"] = None
+    if out["finish_reason"] is None:
+        out["finish_reason"] = ""
+    return out
+
+
+def _extract_usage(output: Any) -> dict | None:
+    """The metered record a plugin's return value carries, or None.
+
+    Precedence, most explicit first:
+
+    1. a ``usage`` dataclass field (``Verdict``, ``ImplementerResult``,
+       ``FindingsReport``) or a ``usage`` key on a dict — at the top level or
+       under ``result``, which is where ``python_script`` puts its script's
+       dict, so a graph-authored node can record by setting
+       ``result["usage"]``;
+    2. an agent node's ``session`` (model, ``context_tokens``,
+       ``run_cost_usd``) — what ``claude_cli`` already reports;
+    3. a bare ``cost_usd`` attribute, the pre-2026-09-01 convention.
+
+    Nothing found means ``None``. No estimate is invented here: a record with
+    ``source`` other than what the plugin said would be a second opinion
+    dressed as a measurement.
+    """
+    if output is None:
+        return None
+    usage = getattr(output, "usage", None)
+    if isinstance(usage, dict) and usage:
+        return _normalize_usage(usage)
+    if isinstance(output, dict):
+        for d in (output, output.get("result")):
+            if isinstance(d, dict) and isinstance(d.get("usage"), dict) and d["usage"]:
+                return _normalize_usage(d["usage"])
+    session = getattr(output, "session", None)
+    if isinstance(session, dict) and session:
+        return _normalize_usage({
+            "model": session.get("model"),
+            "provider": "cli",
+            "input_tokens": session.get("context_tokens"),
+            "output_tokens": None,
+            "finish_reason": "",
+            "cost_usd": session.get("run_cost_usd"),
+            "source": "cli",
+        })
+    cost = getattr(output, "cost_usd", None)
+    if isinstance(cost, (int, float)) and not isinstance(cost, bool):
+        return _normalize_usage({"cost_usd": cost, "source": "cli"})
+    return None
+
+
+def _aggregate_usage(batch: Any) -> dict | None:
+    """Fold per-item usage of a foreach batch into one record.
+
+    Tokens and cost are summed over the items that reported them; ``items``
+    says how many did, ``items_total`` how many ran, so a partial record is
+    visibly partial. ``None`` when no item metered anything.
+    """
+    results = getattr(batch, "results", None) or []
+    records = [u for u in (_extract_usage(getattr(r, "output", None)) for r in results) if u]
+    if not records:
+        return None
+    def _sum(key: str) -> float | int | None:
+        values = [u[key] for u in records if isinstance(u.get(key), (int, float))]
+        return sum(values) if values else None
+    models = sorted({str(u["model"]) for u in records if u.get("model")})
+    providers = sorted({str(u["provider"]) for u in records if u.get("provider")})
+    return _normalize_usage({
+        "model": ",".join(models) if models else None,
+        "provider": ",".join(providers) if providers else None,
+        "input_tokens": _sum("input_tokens"),
+        "output_tokens": _sum("output_tokens"),
+        "finish_reason": "",
+        "cost_usd": _sum("cost_usd"),
+        "source": "aggregate",
+        "items": len(records),
+        "items_total": len(results),
+    })
+
+
+def graph_fingerprint(graph: ProjectGraph) -> str:
+    """sha256 of what *runs*: every node's id/role/kind/config, every edge,
+    the project defaults and the budget. Canvas positions, colours and
+    annotations are left out — dragging a node or adding a sticky note does
+    not make it a different graph, and two runs that differ only there must
+    still compare (pre-commit audit, 2026-09-01)."""
+    d = graph_to_dict(graph)
+    canonical = json.dumps({
+        "nodes": [{k: n.get(k) for k in ("id", "role", "kind", "config")} for n in d.get("nodes", [])],
+        "edges": d.get("edges", []),
+        "defaults": (d.get("project") or {}).get("defaults", {}),
+        "budget": d.get("budget", {}),
+    }, sort_keys=True, default=str)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 _SEVERITY_ORDER: dict[str, int] = {
@@ -298,6 +424,13 @@ class NodeOutput:
     # colour was unreachable and a killed run left no trace of where it died.
     started_at: str | None = None
     finished_at: str | None = None
+    # What the node spent, in the shape ``Verdict.usage`` documents: model,
+    # provider, input/output tokens, finish_reason, cost_usd, source. Copied
+    # from the plugin's return value by ``_extract_usage``; ``None`` when the
+    # node reported nothing — never a guess. Until 2026-09-01 the only
+    # per-node measurement persisted was ``duration_seconds``; cli_review's
+    # cost was computed and lost, and run_cost summed $0.00.
+    usage: dict | None = None
 
 
 @dataclass
@@ -312,6 +445,11 @@ class GraphRun:
     finished_at: str | None = None
     outputs: dict[str, NodeOutput] = field(default_factory=dict)
     status: str = "running"
+    # Which graph ran: sha256 of the canonical graph JSON at load, plus the
+    # project defaults in force. Two runs of one project are comparable only
+    # if these match; before 2026-09-01 a regression and an edit looked alike.
+    graph_sha256: str = ""
+    defaults: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         """JSON-serializable snapshot for state.json persistence."""
@@ -329,11 +467,14 @@ class GraphRun:
                 "duration_seconds": node_out.duration_seconds,
                 "started_at": node_out.started_at,
                 "finished_at": node_out.finished_at,
+                "usage": _json_friendly(node_out.usage) if node_out.usage else None,
             }
         return {
             "schema_version": GRAPH_RUN_STATE_SCHEMA_VERSION,
             "run_id": self.run_id,
             "project_name": self.project_name,
+            "graph_sha256": self.graph_sha256,
+            "defaults": _json_friendly(self.defaults),
             "trigger_event": self.trigger_event,
             "trigger_path": self.trigger_path,
             "started_at": self.started_at,
@@ -475,6 +616,8 @@ class GraphRuntime:
             trigger_event=self.trigger.event,
             trigger_path=self.trigger.path,
             started_at=datetime.now(timezone.utc).isoformat(),
+            graph_sha256=graph_fingerprint(graph),
+            defaults=dict(graph.project.defaults or {}),
         )
         # PO-6b.2: resolve the project's budget enforcers once per run.
         # Cached on the instance so every node execution reuses the
@@ -980,6 +1123,7 @@ class GraphRuntime:
                 duration_seconds=time.monotonic() - t0,
                 started_at=started_at,
                 finished_at=_utc_now_iso(),
+                usage=_aggregate_usage(batch_output),
             )
             fire(HookEvent.AFTER_NODE_EXECUTE, node=node, output=batch_output)
         except Exception as exc:
@@ -1057,6 +1201,7 @@ class GraphRuntime:
                 node_id=node.id, role=node.role, kind=node.kind,
                 output=output, duration_seconds=duration,
                 started_at=started_at, finished_at=_utc_now_iso(),
+                usage=_extract_usage(output),
             )
             fire(HookEvent.AFTER_NODE_EXECUTE, node=node, output=output)
         except Exception as exc:

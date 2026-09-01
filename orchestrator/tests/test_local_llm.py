@@ -387,3 +387,48 @@ def test_the_forks_400_wording_is_a_budget_error_and_a_context_overflow_halt(mon
     from orchestrator.agents.plugins.halt_classifier import classify_blocker
     category, _severity, retryable = classify_blocker(str(excinfo.value))
     assert category == "context_overflow" and retryable is False
+
+
+# ── usage: the server's numbers, or an estimate that says so ────────────
+
+
+def test_usage_comes_from_the_server_when_the_reply_carries_it(monkeypatch):
+    """Probed 2026-09-01 against llama-swap: vLLM returns ``usage`` with
+    prompt/completion/total tokens and ``completion_tokens_details``.
+    Mutation: stop reading ``data["usage"]`` → source flips to 'estimate'."""
+    _capture(monkeypatch, resp=_Resp(payload={
+        "model": "ornith-1.5-35b-nomtp",
+        "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 15, "completion_tokens": 8, "total_tokens": 23,
+                  "completion_tokens_details": {"reasoning_tokens": 8}},
+    }))
+    result = local_llm.chat(endpoint=EP, model="ornith-1.5-35b",
+                            messages=[{"role": "user", "content": "Reply with exactly: ok"}],
+                            timeout_s=5)
+    u = result.usage
+    assert u["source"] == "server" and u["input_tokens"] == 15 and u["output_tokens"] == 8
+    assert u["model"] == "ornith-1.5-35b-nomtp", "what answered, not what was asked for"
+    assert u["reasoning_tokens"] == 8
+    assert u["cost_usd"] == 0.0 and u["provider"] == "local_llm" and u["endpoint"] == EP
+    assert u["finish_reason"] == "stop"
+    # the budget decision rides along, so every record grades the estimator
+    assert u["estimated_input_tokens"] == result.budget.prompt_tokens
+    assert u["window"] == result.budget.window
+    assert u["max_tokens"] == result.budget.max_tokens
+    assert u["window_source"] == result.budget.window_source
+
+
+def test_usage_says_estimate_when_the_server_sent_none(monkeypatch):
+    """A reply without ``usage`` still gets a record — labelled as the
+    3.5-bytes/token guess, never passed off as a measurement."""
+    text = "done " * 50
+    _capture(monkeypatch, resp=_Resp(payload={
+        "choices": [{"message": {"content": text}, "finish_reason": "stop"}],
+    }))
+    result = local_llm.chat(endpoint=EP, model="qwen3.8-27b",
+                            messages=[{"role": "user", "content": "task"}], timeout_s=5)
+    u = result.usage
+    assert u["source"] == "estimate"
+    assert u["input_tokens"] == result.budget.prompt_tokens == u["estimated_input_tokens"]
+    assert u["output_tokens"] == local_llm.estimate_tokens(text) > 0
+    assert u["model"] == "qwen3.8-27b" and "reasoning_tokens" not in u

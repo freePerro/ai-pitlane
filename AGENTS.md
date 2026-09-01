@@ -29,7 +29,7 @@ model — so swapping vendors never touches an edge.
 ```
 orchestrator/graph_schema.py         ProjectGraph · Node · Edge · validate_graph()
 orchestrator/modes/graph_runtime.py  execution order, gating, budgets
-orchestrator/agents/__init__.py      the registry — 8 roles, 78 kinds
+orchestrator/agents/__init__.py      the registry — 8 roles, 81 kinds
 orchestrator/agents/plugins/         one file per plugin
 orchestrator/dashboard_api/          one module per surface, each returning
                                      (status, headers, bytes)
@@ -79,7 +79,9 @@ Before you "helpfully" enable anything, read this. Plan `0002` settled it.
 
 - **No systemd unit is installed.** `deploy/systemd/` renders a `.service` /
   `.timer` pair and `graph_triggers.py` renders `.path` units; **none of them
-  are on any machine.** Verified: `~/.config/systemd/user/` has nothing.
+  are on any machine.** Verified 2026-09-01: `~/.config/systemd/user/` holds the
+  dashboard unit (`ai-pitlane.service`), the legacy watchdog unit (present, not
+  enabled) and unrelated units — **no ai-pitlane `.timer` or `.path` unit**.
 - **No graph declares a `reconcile` trigger**, so the per-project opt-in that
   gates timer-driven dispatch is off everywhere.
 - **Both paid-dispatch paths are therefore off.** Work runs when a human types

@@ -170,6 +170,7 @@ class GemmaLocalImplementer(Implementer):
             return ImplementerResult(success=False, error=repo_error)
 
         touched_paths: list[Path] = []
+        usage: dict[str, Any] | None = None   # what the model call cost, once made
         try:
             if not task_md_path.exists():
                 return ImplementerResult(
@@ -187,7 +188,7 @@ class GemmaLocalImplementer(Implementer):
             output_path = output_dir / f"{task_id}.md"
 
             prompt = _build_prompt(task_body, output_path)
-            response_text = _llm.chat(
+            chat = _llm.chat(
                 endpoint=self.vllm_url,
                 model=self.model,
                 messages=[{"role": "user", "content": prompt}],
@@ -199,7 +200,8 @@ class GemmaLocalImplementer(Implementer):
                 context_margin_tokens=self.context_margin_tokens,
                 on_overflow=self.on_overflow,
                 output_ceiling=_OUTPUT_CEILING,
-            ).content
+            )
+            response_text, usage = chat.content, chat.usage
             _write_directions_file(output_path, response_text)
 
             parsed = _parse_directions(response_text, repo_root=repo_root)
@@ -219,17 +221,20 @@ class GemmaLocalImplementer(Implementer):
                 success=True,
                 commit_sha=sha,
                 files_touched=touched_paths,
+                usage=usage,
             )
 
         except DirectionsParseError as exc:
             return ImplementerResult(
                 success=False,
                 error=f"parse error: {exc}",
+                usage=usage,
             )
         except DirectionsApplyError as exc:
             return ImplementerResult(
                 success=False,
                 error=f"apply error: {exc}",
+                usage=usage,
             )
         except Exception as exc:  # noqa: BLE001 — bounded surface, we return structured failure
             logger.exception("GemmaLocalImplementer: unexpected failure")
@@ -237,6 +242,7 @@ class GemmaLocalImplementer(Implementer):
             return ImplementerResult(
                 success=False,
                 error=f"{type(exc).__name__}: {exc}",
+                usage=usage,
             )
 
 

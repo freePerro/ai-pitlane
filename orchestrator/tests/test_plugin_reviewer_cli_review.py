@@ -11,6 +11,7 @@ single test; the committed graph has depended on it since 2026-08-26.
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import stat
@@ -313,3 +314,22 @@ def test_parser_falls_back_to_the_verdict_pair_when_prose_breaks_the_json():
 
 def test_parser_returns_none_when_there_is_no_verdict_at_all():
     assert _parse_verdict("I accept that this looks correct.") is None
+
+
+def test_the_cost_is_a_field_that_survives_serialization(repo, tmp_path):
+    """2026-09-01: ``cost_usd`` was set as an attribute after construction and
+    vanished under ``asdict`` — no state.json ever carried it, and MCP run_cost
+    summed $0.00. The runtime copies the ``usage`` *field* onto the node
+    record. Mutation: drop ``usage=`` from the Verdict → ``asdict`` gives None."""
+    r, sha = repo
+    inner = json.dumps({"verdict": "accept", "reason": "fine"})
+    fake = _fake_claude(tmp_path, {
+        "type": "result", "is_error": False, "result": inner,
+        "total_cost_usd": 0.0123, "modelUsage": {"claude-haiku-4-5": {"inputTokens": 1}},
+    })
+    v = CliReviewReviewer(cli_cmd=[str(fake)], repo_path=str(r)).review(sha, Path("/dev/null"))
+    usage = dataclasses.asdict(v)["usage"]
+    assert usage["cost_usd"] == pytest.approx(0.0123)
+    assert usage["model"] == "claude-haiku-4-5"
+    assert usage["provider"] == "claude-cli" and usage["source"] == "cli"
+    assert getattr(v, "cost_usd") == pytest.approx(0.0123), "the attribute stays for older readers"

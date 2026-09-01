@@ -97,6 +97,11 @@ def compare_runs(left_run_id: str, right_run_id: str) -> tuple[int, dict, bytes]
     right = json.loads(right_body.decode("utf-8"))
     left_outputs = left.get("outputs") or {}
     right_outputs = right.get("outputs") or {}
+    # ``run_finished`` became required on 2026-08-28 and this caller was not
+    # updated: every compare (and MCP ``run_diff_summary``) raised TypeError
+    # until the usage_delta test of 2026-09-01 exercised it.
+    left_finished = _run_is_finished(left)
+    right_finished = _run_is_finished(right)
     node_ids = sorted(set(left_outputs) | set(right_outputs))
     nodes = []
     for node_id in node_ids:
@@ -104,8 +109,8 @@ def compare_runs(left_run_id: str, right_run_id: str) -> tuple[int, dict, bytes]
         r_out = right_outputs.get(node_id) or {}
         l_err = l_out.get("error")
         r_err = r_out.get("error")
-        l_status = _derive_node_status(l_out, l_err)
-        r_status = _derive_node_status(r_out, r_err)
+        l_status = _derive_node_status(l_out, l_err, run_finished=left_finished)
+        r_status = _derive_node_status(r_out, r_err, run_finished=right_finished)
         l_text = _node_compare_text(l_out)
         r_text = _node_compare_text(r_out)
         changed = (
@@ -125,6 +130,9 @@ def compare_runs(left_run_id: str, right_run_id: str) -> tuple[int, dict, bytes]
             "right_summary": _node_summary(r_out),
             "left_error": l_err,
             "right_error": r_err,
+            "left_usage": _node_usage(l_out),
+            "right_usage": _node_usage(r_out),
+            "usage_delta": _usage_delta(_node_usage(l_out), _node_usage(r_out)),
         })
     return _json(200, {
         "left": _run_brief(left),
@@ -183,6 +191,7 @@ def get_run_nodes(run_id: str) -> tuple[int, dict, bytes]:
             "error": err,
             "summary": _node_summary(out),
             "session": _node_session(out),
+            "usage": _node_usage(out),
         }
 
     return _json(200, {
@@ -253,12 +262,57 @@ def _node_summary(out: dict) -> str:
         return f"commit {str(ci)[:60]}"
     if out.get("error"):
         return f"error: {out['error'][:100]}"
-    session = _node_session_line(_node_session(out))
+    session = _node_session_line(_node_session(out)) or _node_usage_line(_node_usage(out))
     output = out.get("output")
     if output is not None:
         base = str(output)[:120]
         return f"{base} · {session}" if session else base
     return session
+
+
+def _node_usage(out: dict) -> dict | None:
+    """The node's metered record — tokens, model, cost — as the runtime wrote
+    it (state.json schema 2). ``None`` on older runs and on nodes that
+    metered nothing; absent is not zero."""
+    usage = out.get("usage")
+    return usage if isinstance(usage, dict) else None
+
+
+def _fmt_tokens(value: object) -> str:
+    return f"{int(value):,}" if isinstance(value, (int, float)) else "?"
+
+
+def _node_usage_line(usage: dict | None) -> str:
+    """``model · 11,842→1,005 tok · $0.0000`` — one line from a usage record."""
+    if not usage:
+        return ""
+    parts: list[str] = []
+    if usage.get("model"):
+        parts.append(str(usage["model"]))
+    tokens_in, tokens_out = usage.get("input_tokens"), usage.get("output_tokens")
+    if isinstance(tokens_in, (int, float)) or isinstance(tokens_out, (int, float)):
+        parts.append(f"{_fmt_tokens(tokens_in)}→{_fmt_tokens(tokens_out)} tok")
+    cost = usage.get("cost_usd")
+    if isinstance(cost, (int, float)):
+        parts.append(f"${cost:.4f}")
+    if usage.get("source") == "estimate":
+        parts.append("(estimated)")
+    return " · ".join(parts)
+
+
+def _usage_delta(left: dict | None, right: dict | None) -> dict | None:
+    """right − left for the numeric usage fields, or ``None`` when either
+    side has no record — a delta against nothing is not zero."""
+    if not left or not right:
+        return None
+    delta: dict[str, float | int | None] = {}
+    for key in ("input_tokens", "output_tokens", "cost_usd"):
+        lv, rv = left.get(key), right.get(key)
+        if isinstance(lv, (int, float)) and isinstance(rv, (int, float)):
+            delta[key] = round(rv - lv, 6) if key == "cost_usd" else int(rv - lv)
+        else:
+            delta[key] = None
+    return delta
 
 
 def _node_session(out: dict) -> dict | None:

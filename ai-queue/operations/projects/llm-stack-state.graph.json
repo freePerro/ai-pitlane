@@ -1,0 +1,245 @@
+{
+ "schema_version": 1,
+ "project": {
+  "name": "llm-stack-state",
+  "display_name": "LLM stack known-state regression \u2014 every kept local model against its frozen spec",
+  "description": "Weekly regression for the local vLLM stack. For each kept model runs ~/llm-stack/bin/modeltest.py (13 probes: deployment, tokenize/max_model_len, thinking + sampling contracts, over-window 400 wording, length cap, code task x5, whole-file edit task x5, prefix cache, tools, Anthropic) against the frozen expectations in ~/llm-stack/specs/<model>.yaml. One GPU, so the chain is sequential. Writes ai-queue/llm-stack/state.md. No paid nodes. Plan 0007.",
+  "metadata": {
+   "primary_artifact": "ai-queue/llm-stack/state.md",
+   "endpoint": "http://127.0.0.1:11440",
+   "models": [
+    "qwen3.8-27b",
+    "ornith-1.5-35b",
+    "gemma-4-12b",
+    "diffusiongemma-26b"
+   ],
+   "plan": "plans/0007-model-known-state.md"
+  },
+  "beacon_config": {},
+  "handoff_config": {
+   "output_mode": "both",
+   "required_handoff_mode": "hardfail"
+  }
+ },
+ "budget": {
+  "daily_usd_cap": 0.0,
+  "mode": "hard",
+  "enforcers": [
+   {
+    "kind": "claude_counter",
+    "config": {
+     "max_dispatches_per_day": 0
+    }
+   }
+  ],
+  "extensions": {}
+ },
+ "triggers": [
+  {
+   "event": "manual",
+   "path": "dashboard-launch",
+   "schedule": null,
+   "metadata": {}
+  }
+ ],
+ "extensions": {},
+ "nodes": [
+  {
+   "id": "probe",
+   "role": "primitive",
+   "kind": "python_script",
+   "config": {
+    "code": "# List what llama-swap is offering, without loading anything.\nimport json, urllib.request\nwith urllib.request.urlopen(\"http://127.0.0.1:11440/v1/models\", timeout=15) as r:\n    data = json.load(r)\nids = sorted(m[\"id\"] for m in data.get(\"data\", []))\nresult = {\"ok\": bool(ids), \"models\": ids, \"base\": \"http://127.0.0.1:11440\"}",
+    "timeout_s": 30
+   },
+   "ui": {
+    "position": {
+     "x": 80,
+     "y": 220
+    },
+    "color": null,
+    "icon": null,
+    "group": "state"
+   },
+   "metadata": {}
+  },
+  {
+   "id": "state_qwen",
+   "role": "primitive",
+   "kind": "python_script",
+   "config": {
+    "code": "# Known-state regression for qwen3.8-27b: run the frozen spec, no refine, no freeze.\n# llama-swap loads the model on first request (1-5 min), so the timeout is generous.\nimport os, subprocess, time\nt0 = time.time()\np = subprocess.run([\"python3\", os.path.expanduser(\"~/llm-stack/bin/modeltest.py\"), \"qwen3.8-27b\", \"--tag\", \"pitlane\"],\n                   capture_output=True, text=True, timeout=config.get(\"timeout_s\", 1800) - 30)\nresult = {\"ok\": p.returncode == 0, \"model\": \"qwen3.8-27b\", \"elapsed_s\": round(time.time() - t0, 1),\n          \"report\": p.stdout.strip()[-6000:], \"stderr\": p.stderr.strip()[-2000:]}\n\n# The numbers, not just the text (2026-09-01): modeltest.py writes\n# logs/state/<model>/<ts>.json. Keep the record this run produced \u2014 minus the\n# prompt bundle and container command \u2014 so state.json carries per-probe scores\n# a reader can compare week to week instead of a truncated report.\nimport glob, json\nstate_dir = os.path.expanduser(\"~/llm-stack/logs/state/qwen3.8-27b\")\nfresh = [f for f in glob.glob(os.path.join(state_dir, \"*.json\"))\n         if not os.path.basename(f).startswith(\"refine-\") and os.path.getmtime(f) >= t0 - 5]\nif fresh:\n    rec = json.load(open(max(fresh, key=os.path.getmtime)))\n    rec.pop(\"prompts\", None)\n    rec.pop(\"request_extra\", None)\n    for probe in (rec.get(\"results\") or {}).values():\n        if isinstance(probe, dict):\n            probe.pop(\"cmd\", None)\n    result[\"record\"] = rec\nelse:\n    result[\"record\"] = None\n    result[\"record_note\"] = \"no new logs/state record found after the run\"\n",
+    "timeout_s": 1800
+   },
+   "ui": {
+    "position": {
+     "x": 320,
+     "y": 220
+    },
+    "color": null,
+    "icon": null,
+    "group": "state"
+   },
+   "metadata": {}
+  },
+  {
+   "id": "state_ornith",
+   "role": "primitive",
+   "kind": "python_script",
+   "config": {
+    "code": "# Known-state regression for ornith-1.5-35b: run the frozen spec, no refine, no freeze.\n# llama-swap loads the model on first request (1-5 min), so the timeout is generous.\nimport os, subprocess, time\nt0 = time.time()\np = subprocess.run([\"python3\", os.path.expanduser(\"~/llm-stack/bin/modeltest.py\"), \"ornith-1.5-35b\", \"--tag\", \"pitlane\"],\n                   capture_output=True, text=True, timeout=config.get(\"timeout_s\", 1800) - 30)\nresult = {\"ok\": p.returncode == 0, \"model\": \"ornith-1.5-35b\", \"elapsed_s\": round(time.time() - t0, 1),\n          \"report\": p.stdout.strip()[-6000:], \"stderr\": p.stderr.strip()[-2000:]}\n\n# The numbers, not just the text (2026-09-01): modeltest.py writes\n# logs/state/<model>/<ts>.json. Keep the record this run produced \u2014 minus the\n# prompt bundle and container command \u2014 so state.json carries per-probe scores\n# a reader can compare week to week instead of a truncated report.\nimport glob, json\nstate_dir = os.path.expanduser(\"~/llm-stack/logs/state/ornith-1.5-35b\")\nfresh = [f for f in glob.glob(os.path.join(state_dir, \"*.json\"))\n         if not os.path.basename(f).startswith(\"refine-\") and os.path.getmtime(f) >= t0 - 5]\nif fresh:\n    rec = json.load(open(max(fresh, key=os.path.getmtime)))\n    rec.pop(\"prompts\", None)\n    rec.pop(\"request_extra\", None)\n    for probe in (rec.get(\"results\") or {}).values():\n        if isinstance(probe, dict):\n            probe.pop(\"cmd\", None)\n    result[\"record\"] = rec\nelse:\n    result[\"record\"] = None\n    result[\"record_note\"] = \"no new logs/state record found after the run\"\n",
+    "timeout_s": 1800
+   },
+   "ui": {
+    "position": {
+     "x": 560,
+     "y": 220
+    },
+    "color": null,
+    "icon": null,
+    "group": "state"
+   },
+   "metadata": {}
+  },
+  {
+   "id": "state_gemma12",
+   "role": "primitive",
+   "kind": "python_script",
+   "config": {
+    "code": "# Known-state regression for gemma-4-12b: run the frozen spec, no refine, no freeze.\n# llama-swap loads the model on first request (1-5 min), so the timeout is generous.\nimport os, subprocess, time\nt0 = time.time()\np = subprocess.run([\"python3\", os.path.expanduser(\"~/llm-stack/bin/modeltest.py\"), \"gemma-4-12b\", \"--tag\", \"pitlane\"],\n                   capture_output=True, text=True, timeout=config.get(\"timeout_s\", 1800) - 30)\nresult = {\"ok\": p.returncode == 0, \"model\": \"gemma-4-12b\", \"elapsed_s\": round(time.time() - t0, 1),\n          \"report\": p.stdout.strip()[-6000:], \"stderr\": p.stderr.strip()[-2000:]}\n\n# The numbers, not just the text (2026-09-01): modeltest.py writes\n# logs/state/<model>/<ts>.json. Keep the record this run produced \u2014 minus the\n# prompt bundle and container command \u2014 so state.json carries per-probe scores\n# a reader can compare week to week instead of a truncated report.\nimport glob, json\nstate_dir = os.path.expanduser(\"~/llm-stack/logs/state/gemma-4-12b\")\nfresh = [f for f in glob.glob(os.path.join(state_dir, \"*.json\"))\n         if not os.path.basename(f).startswith(\"refine-\") and os.path.getmtime(f) >= t0 - 5]\nif fresh:\n    rec = json.load(open(max(fresh, key=os.path.getmtime)))\n    rec.pop(\"prompts\", None)\n    rec.pop(\"request_extra\", None)\n    for probe in (rec.get(\"results\") or {}).values():\n        if isinstance(probe, dict):\n            probe.pop(\"cmd\", None)\n    result[\"record\"] = rec\nelse:\n    result[\"record\"] = None\n    result[\"record_note\"] = \"no new logs/state record found after the run\"\n",
+    "timeout_s": 1800
+   },
+   "ui": {
+    "position": {
+     "x": 800,
+     "y": 220
+    },
+    "color": null,
+    "icon": null,
+    "group": "state"
+   },
+   "metadata": {}
+  },
+  {
+   "id": "state_dgemma",
+   "role": "primitive",
+   "kind": "python_script",
+   "config": {
+    "code": "# Known-state regression for diffusiongemma-26b: run the frozen spec, no refine, no freeze.\n# llama-swap loads the model on first request (1-5 min), so the timeout is generous.\nimport os, subprocess, time\nt0 = time.time()\np = subprocess.run([\"python3\", os.path.expanduser(\"~/llm-stack/bin/modeltest.py\"), \"diffusiongemma-26b\", \"--tag\", \"pitlane\"],\n                   capture_output=True, text=True, timeout=config.get(\"timeout_s\", 1800) - 30)\nresult = {\"ok\": p.returncode == 0, \"model\": \"diffusiongemma-26b\", \"elapsed_s\": round(time.time() - t0, 1),\n          \"report\": p.stdout.strip()[-6000:], \"stderr\": p.stderr.strip()[-2000:]}\n\n# The numbers, not just the text (2026-09-01): modeltest.py writes\n# logs/state/<model>/<ts>.json. Keep the record this run produced \u2014 minus the\n# prompt bundle and container command \u2014 so state.json carries per-probe scores\n# a reader can compare week to week instead of a truncated report.\nimport glob, json\nstate_dir = os.path.expanduser(\"~/llm-stack/logs/state/diffusiongemma-26b\")\nfresh = [f for f in glob.glob(os.path.join(state_dir, \"*.json\"))\n         if not os.path.basename(f).startswith(\"refine-\") and os.path.getmtime(f) >= t0 - 5]\nif fresh:\n    rec = json.load(open(max(fresh, key=os.path.getmtime)))\n    rec.pop(\"prompts\", None)\n    rec.pop(\"request_extra\", None)\n    for probe in (rec.get(\"results\") or {}).values():\n        if isinstance(probe, dict):\n            probe.pop(\"cmd\", None)\n    result[\"record\"] = rec\nelse:\n    result[\"record\"] = None\n    result[\"record_note\"] = \"no new logs/state record found after the run\"\n",
+    "timeout_s": 1800
+   },
+   "ui": {
+    "position": {
+     "x": 1040,
+     "y": 220
+    },
+    "color": null,
+    "icon": null,
+    "group": "state"
+   },
+   "metadata": {}
+  },
+  {
+   "id": "summary",
+   "role": "primitive",
+   "kind": "python_script",
+   "config": {
+    "code": "# Fold every model's known state into one markdown artifact.\nimport os, subprocess, shutil, time\norder = [\"state_qwen\", \"state_ornith\", \"state_gemma12\", \"state_dgemma\"]\nhome = os.path.expanduser(\"~/llm-stack\")\nsubprocess.run([\"python3\", os.path.join(home, \"bin\", \"state_report.py\")], capture_output=True, text=True, timeout=120)\npath = os.path.join(os.getcwd(), \"ai-queue\", \"llm-stack\", \"state.md\")\nos.makedirs(os.path.dirname(path), exist_ok=True)\nbody = open(os.path.join(home, \"STATE.md\")).read() if os.path.exists(os.path.join(home, \"STATE.md\")) else \"(no STATE.md)\"\nlines = [f\"_weekly regression run at {time.strftime('%Y-%m-%d %H:%M')} \u2014 per-model PASS/FAIL below, then the generated STATE.md_\", \"\"]\nfor nid in order:\n    out = inputs.get(nid) or {}\n    r = out.get(\"result\") or out\n    lines.append(f\"- **{r.get('model', nid)}**: {'PASS' if r.get('ok') else 'FAIL'} \u00b7 {r.get('elapsed_s', '?')} s\")\n    if not r.get(\"ok\"):\n        lines += [\"\", \"```\", (r.get(\"report\") or \"(no report)\")[-2500:], \"```\", \"\"]\nopen(path, \"w\").write(\"\\n\".join(lines) + \"\\n\\n---\\n\\n\" + body)\nresult = {\"ok\": all((inputs.get(n) or {}).get(\"ok\") for n in order), \"artifact\": path,\n          \"models_ok\": [n for n in order if (inputs.get(n) or {}).get(\"ok\")]}",
+    "timeout_s": 180
+   },
+   "ui": {
+    "position": {
+     "x": 1280,
+     "y": 220
+    },
+    "color": null,
+    "icon": null,
+    "group": "state"
+   },
+   "metadata": {}
+  }
+ ],
+ "edges": [
+  {
+   "from": "probe",
+   "to": "state_qwen",
+   "when_target": null,
+   "required": true,
+   "merge_policy": "concat",
+   "transform": "none",
+   "metadata": {}
+  },
+  {
+   "from": "state_qwen",
+   "to": "state_ornith",
+   "when_target": null,
+   "required": false,
+   "merge_policy": "concat",
+   "transform": "none",
+   "metadata": {}
+  },
+  {
+   "from": "state_ornith",
+   "to": "state_gemma12",
+   "when_target": null,
+   "required": false,
+   "merge_policy": "concat",
+   "transform": "none",
+   "metadata": {}
+  },
+  {
+   "from": "state_gemma12",
+   "to": "state_dgemma",
+   "when_target": null,
+   "required": false,
+   "merge_policy": "concat",
+   "transform": "none",
+   "metadata": {}
+  },
+  {
+   "from": "state_dgemma",
+   "to": "summary",
+   "when_target": null,
+   "required": false,
+   "merge_policy": "concat",
+   "transform": "none",
+   "metadata": {}
+  },
+  {
+   "from": "probe",
+   "to": "summary",
+   "when_target": null,
+   "required": false,
+   "merge_policy": "concat",
+   "transform": "none",
+   "metadata": {}
+  },
+  {
+   "from": "state_qwen",
+   "to": "summary",
+   "when_target": null,
+   "required": false,
+   "merge_policy": "concat",
+   "transform": "none",
+   "metadata": {}
+  },
+  {
+   "from": "state_ornith",
+   "to": "summary",
+   "when_target": null,
+   "required": false,
+   "merge_policy": "concat",
+   "transform": "none",
+   "metadata": {}
+  },
+  {
+   "from": "state_gemma12",
+   "to": "summary",
+   "when_target": null,
+   "required": false,
+   "merge_policy": "concat",
+   "transform": "none",
+   "metadata": {}
+  }
+ ]
+}
